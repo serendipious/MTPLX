@@ -29868,7 +29868,7 @@ def _admission_narrow_widths(runtime: Any, widths: Sequence[int | None]) -> list
     ):
         return []
     if has_dual_tier and _runtime_has_qsa_indexer(runtime):
-        return [w for w in (1024, 512, 256) if w < int(widths[-1])]
+        return [w for w in (1024, 512) if w < int(widths[-1])]
     rungs = _ADMISSION_NARROW_PREFILL_WIDTHS
     if _dense_prefill_bill(_runtime_text_args(runtime), 1) is None and not callable(
         getattr(runtime, "prefill_working_bytes", None)

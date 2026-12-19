@@ -591,6 +591,7 @@ def test_dual_tier_qsa_admission_narrow_widths_and_dense_slice() -> None:
 
     # Stock non-Dual-Tier QSA keeps its original behavior (empty narrow rungs).
     assert _admission_narrow_widths(rt_stock, [2048]) == []
-    # Dual-Tier QSA enables fallback rungs so 60K-100K prompts step down instead of 507.
-    assert _admission_narrow_widths(rt_dt, [2048]) == [1024, 512, 256]
-    assert _admission_narrow_widths(rt_dt, [1024]) == [512, 256]
+    # Dual-Tier QSA enables fallback rungs so 60K-100K prompts step down instead of 507
+    # without dropping to 256 (which is 4x slower under trit5 grouped prefill).
+    assert _admission_narrow_widths(rt_dt, [2048]) == [1024, 512]
+    assert _admission_narrow_widths(rt_dt, [1024]) == [512]

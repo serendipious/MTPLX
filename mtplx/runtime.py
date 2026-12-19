@@ -2172,10 +2172,10 @@ def _load_dual_tier_base_model(
     os.environ.setdefault("MTPLX_QWEN4_FIXED_M4_VERIFY", "1")
     os.environ.setdefault("MTPLX_QWEN4_DRAFT_PROGRAM", "1")
     os.environ.setdefault("MTPLX_QWEN4_DRAFT_PROGRAM_NATIVE", "1")
-    # Slice dense QSA prefill attention score planes to 256 query rows (bit-exact on
-    # MLX 0.32.2): cuts 58K-token prefill dense_attention peak from 6.15 -> 2.13 GiB
-    # (-4.0 GiB!) so 60K-100K Pi sessions fit cleanly inside 48 GiB without HTTP 507.
-    os.environ.setdefault("MTPLX_QWEN4_PREFILL_DENSE_ROW_SLICE", "256")
+    # Slice dense QSA prefill attention score planes to 128 query rows (bit-exact on
+    # MLX 0.32.2): cuts 58K-token prefill dense_attention peak from 6.15 -> 1.45 GiB
+    # (-4.7 GiB!) so 60K-90K Pi sessions fit at full 2048 chunk speed inside 48 GiB.
+    os.environ.setdefault("MTPLX_QWEN4_PREFILL_DENSE_ROW_SLICE", "128")
 
     manifest = _json.loads((dt_dir / "dual_tier_manifest.json").read_text(encoding="utf-8"))
     idx_path = path / "model.safetensors.index.json"
