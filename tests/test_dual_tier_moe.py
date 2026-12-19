@@ -571,3 +571,26 @@ def test_sync_gpu_slot_map_inplace_and_v3_pinning(tmp_path: Path) -> None:
     assert any(a is lyr._gpu_slab["gate_w"] for a in pinned)
     lut = _trit5_half4_lut()
     assert any(a is lut for a in persistent_operands())
+
+
+def test_dual_tier_qsa_admission_narrow_widths_and_dense_slice() -> None:
+    """Dual-Tier QSA admits narrower prefill chunks [1024, 512, 256] when 2048 would 507."""
+    from types import SimpleNamespace
+    from mtplx.server.openai import _admission_narrow_widths
+
+    qsa_args = SimpleNamespace(indexer_n_heads=4)
+    model_stock = SimpleNamespace(
+        language_model=SimpleNamespace(model=SimpleNamespace(args=qsa_args))
+    )
+    model_dt = SimpleNamespace(
+        _dual_tier_runtime=object(),
+        language_model=SimpleNamespace(model=SimpleNamespace(args=qsa_args)),
+    )
+    rt_stock = SimpleNamespace(model=model_stock)
+    rt_dt = SimpleNamespace(model=model_dt)
+
+    # Stock non-Dual-Tier QSA keeps its original behavior (empty narrow rungs).
+    assert _admission_narrow_widths(rt_stock, [2048]) == []
+    # Dual-Tier QSA enables fallback rungs so 60K-100K prompts step down instead of 507.
+    assert _admission_narrow_widths(rt_dt, [2048]) == [1024, 512, 256]
+    assert _admission_narrow_widths(rt_dt, [1024]) == [512, 256]

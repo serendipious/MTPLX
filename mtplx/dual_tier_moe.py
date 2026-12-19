@@ -1112,6 +1112,7 @@ def attach_dual_tier_to_model(
             gw, gs_s = shadow_weights[f"layers.{local_idx}.gate_w"], shadow_weights[f"layers.{local_idx}.gate_s"]
             uw, us_s = shadow_weights[f"layers.{local_idx}.up_w"], shadow_weights[f"layers.{local_idx}.up_s"]
             dw, ds_s = shadow_weights[f"layers.{local_idx}.down_w"], shadow_weights[f"layers.{local_idx}.down_s"]
+        mx.eval(gw, gs_s, uw, us_s, dw, ds_s)
         shadow_bank = DualTierShadowBank(
             gate_w=gw,
             gate_s=gs_s,

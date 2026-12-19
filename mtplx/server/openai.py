@@ -29856,14 +29856,19 @@ def _admission_narrow_widths(runtime: Any, widths: Sequence[int | None]) -> list
     2,048 rows (a Mac with 12 GiB of GPU headroom) a prompt near the
     window's end fits at 512 rows and not at 1,024."""
 
+    has_dual_tier = (
+        getattr(getattr(runtime, "model", None), "_dual_tier_runtime", None) is not None
+    )
     if (
         runtime is None
         or not widths
         or widths[-1] is None
         or callable(getattr(runtime, "prefill_forward_widths", None))
-        or _runtime_has_qsa_indexer(runtime)
+        or (_runtime_has_qsa_indexer(runtime) and not has_dual_tier)
     ):
         return []
+    if has_dual_tier and _runtime_has_qsa_indexer(runtime):
+        return [w for w in (1024, 512, 256) if w < int(widths[-1])]
     rungs = _ADMISSION_NARROW_PREFILL_WIDTHS
     if _dense_prefill_bill(_runtime_text_args(runtime), 1) is None and not callable(
         getattr(runtime, "prefill_working_bytes", None)
