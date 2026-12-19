@@ -1,0 +1,58 @@
+{
+  "hot_fraction": 0.13,
+  "hot_slots": 67,
+  "runs": {
+    "hobbit_w009_cold_warmup_64": {
+      "tokens": 64,
+      "wall_s": 22.58,
+      "e2e_tps": 2.83,
+      "active_ram_gib": 37.9,
+      "peak_ram_gib": 38.37,
+      "max_rss_gib": 18.94,
+      "hot_hit_pct": 23.7,
+      "shadow_absorbed_of_misses_pct": 91.9,
+      "io_gib": 12.34,
+      "io_s": 2.66,
+      "preview": "We need answer user: \"Write a clean Python 3.12 implementation of an LRU cache with O(1) get and put using a doubly linked list and dict. Be concise and complete.\"\n\nNeed produce final code likely class LRUCache. Need Python 3.12 maybe use dataclass"
+    },
+    "hobbit_w009_warm_160": {
+      "tokens": 160,
+      "wall_s": 15.27,
+      "e2e_tps": 10.48,
+      "active_ram_gib": 37.9,
+      "peak_ram_gib": 38.38,
+      "max_rss_gib": 18.94,
+      "hot_hit_pct": 63.7,
+      "shadow_absorbed_of_misses_pct": 85.4,
+      "io_gib": 23.25,
+      "io_s": 4.7,
+      "preview": "We need answer user: \"Write a clean Python 3.12 implementation of an LRU cache with O(1) get and put using a doubly linked list and dict. Be concise and complete.\" Need provide code. Need final concise complete. Need likely include class LRUCache with __init__, get, put. Python 3"
+    },
+    "hobbit_w012_warm_160": {
+      "tokens": 160,
+      "wall_s": 11.93,
+      "e2e_tps": 13.42,
+      "active_ram_gib": 37.9,
+      "peak_ram_gib": 38.38,
+      "max_rss_gib": 18.94,
+      "hot_hit_pct": 62.0,
+      "shadow_absorbed_of_misses_pct": 93.5,
+      "io_gib": 10.36,
+      "io_s": 2.35,
+      "preview": "We need answer user: \"Write a clean Python 3.12 implementation of an LRU cache with O(1) get and put using a doubly linked list and dict. Be concise and complete.\" Need provide code. Need final concise complete. Need likely include class Node, LRUCache with get/put. Python 3.12 m"
+    },
+    "exact_4bit_warm_160": {
+      "tokens": 160,
+      "wall_s": 31.48,
+      "e2e_tps": 5.08,
+      "active_ram_gib": 37.9,
+      "peak_ram_gib": 38.38,
+      "max_rss_gib": 18.94,
+      "hot_hit_pct": 71.5,
+      "shadow_absorbed_of_misses_pct": 40.2,
+      "io_gib": 86.53,
+      "io_s": 15.58,
+      "preview": "We need answer user: \"Write a clean Python 3.12 implementation of an LRU cache with O(1) get and put using a doubly linked list and dict. Be concise and complete.\" Need provide code. Need final concise complete. Need likely include class Node, LRUCache with get/put. Python 3.12 m"
+    }
+  }
+}

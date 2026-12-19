@@ -51,6 +51,124 @@ constexpr auto kSource = R"(
         }
     })";
 
+constexpr auto kWriteKvPairName = "custom_kernel_mtplx_write_kv_pair_rows";
+constexpr auto kWriteKvPairSource = R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void custom_kernel_mtplx_write_kv_pair_rows(
+        device const ushort* in_k [[buffer(0)]],
+        device const ushort* in_v [[buffer(1)]],
+        device const ushort* patch_k [[buffer(2)]],
+        device const ushort* patch_v [[buffer(3)]],
+        device const int* offset [[buffer(4)]],
+        device ushort* out_k [[buffer(5)]],
+        device ushort* out_v [[buffer(6)]],
+        constant uint4& shape [[buffer(7)]],
+        constant uint2& ctrl [[buffer(8)]],
+        constant ulong* pk_stride [[buffer(9)]],
+        constant ulong* pv_stride [[buffer(10)]],
+        constant ulong* ik_stride [[buffer(11)]],
+        constant ulong* iv_stride [[buffer(12)]],
+        uint3 index [[thread_position_in_grid]]) {
+        const uint head = index.z % shape.x;
+        const uint batch = index.z / shape.x;
+        const uint feature = index.x * 4u;
+        const ulong bank_base = ulong(index.z) * shape.y * shape.w + feature;
+        const long start = long(offset[0]);
+        const bool valid = start >= 0 && start + long(shape.z) <= long(shape.y);
+        if (index.y < shape.z && valid) {
+            const ulong src_k = batch * pk_stride[0] + head * pk_stride[1] +
+                                index.y * pk_stride[2] + feature * pk_stride[3];
+            const ulong src_v = batch * pv_stride[0] + head * pv_stride[1] +
+                                index.y * pv_stride[2] + feature * pv_stride[3];
+            const ushort4 kv_k(
+                patch_k[src_k],
+                patch_k[src_k + pk_stride[3]],
+                patch_k[src_k + 2u * pk_stride[3]],
+                patch_k[src_k + 3u * pk_stride[3]]);
+            const ushort4 kv_v(
+                patch_v[src_v],
+                patch_v[src_v + pv_stride[3]],
+                patch_v[src_v + 2u * pv_stride[3]],
+                patch_v[src_v + 3u * pv_stride[3]]);
+            const ulong dst = bank_base + (ulong(start) + index.y) * shape.w;
+            *reinterpret_cast<device ushort4*>(out_k + dst) = kv_k;
+            *reinterpret_cast<device ushort4*>(out_v + dst) = kv_v;
+        }
+        if (in_k == out_k && in_v == out_v) return;
+        const uint workers = ctrl.x;
+        const uint aligned_k = ctrl.y & 1u;
+        const uint aligned_v = (ctrl.y >> 1u) & 1u;
+        for (ulong row = index.y; row < shape.y; row += workers) {
+            if (valid && row >= ulong(start) && row < ulong(start) + shape.z) continue;
+            if (in_k != out_k) {
+                const ulong sk = batch * ik_stride[0] + head * ik_stride[1] +
+                                 row * ik_stride[2] + feature * ik_stride[3];
+                const ushort4 old_k = aligned_k
+                    ? *reinterpret_cast<const device ushort4*>(in_k + sk)
+                    : ushort4(in_k[sk], in_k[sk + ik_stride[3]],
+                              in_k[sk + 2u * ik_stride[3]], in_k[sk + 3u * ik_stride[3]]);
+                *reinterpret_cast<device ushort4*>(out_k + bank_base + row * shape.w) = old_k;
+            }
+            if (in_v != out_v) {
+                const ulong sv = batch * iv_stride[0] + head * iv_stride[1] +
+                                 row * iv_stride[2] + feature * iv_stride[3];
+                const ushort4 old_v = aligned_v
+                    ? *reinterpret_cast<const device ushort4*>(in_v + sv)
+                    : ushort4(in_v[sv], in_v[sv + iv_stride[3]],
+                              in_v[sv + 2u * iv_stride[3]], in_v[sv + 3u * iv_stride[3]]);
+                *reinterpret_cast<device ushort4*>(out_v + bank_base + row * shape.w) = old_v;
+            }
+        }
+    })";
+
+constexpr auto kWriteRows3dName = "custom_kernel_mtplx_write_rows_3d";
+constexpr auto kWriteRows3dSource = R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void custom_kernel_mtplx_write_rows_3d(
+        device const ushort* bank [[buffer(0)]],
+        device const ushort* patch [[buffer(1)]],
+        device const int* offset [[buffer(2)]],
+        device ushort* out [[buffer(3)]],
+        constant uint4& shape [[buffer(4)]],
+        constant uint2& ctrl [[buffer(5)]],
+        constant ulong* patch_stride [[buffer(6)]],
+        constant ulong* bank_stride [[buffer(7)]],
+        uint3 index [[thread_position_in_grid]]) {
+        const uint batch = index.z;
+        const uint feature = index.x * 4u;
+        const ulong bank_base = ulong(batch) * shape.y * shape.w + feature;
+        const long start = long(offset[0]);
+        const bool valid = start >= 0 && start + long(shape.z) <= long(shape.y);
+        if (index.y < shape.z && valid) {
+            const ulong src = batch * patch_stride[0] +
+                              index.y * patch_stride[1] +
+                              feature * patch_stride[2];
+            const ushort4 incoming(
+                patch[src],
+                patch[src + patch_stride[2]],
+                patch[src + 2u * patch_stride[2]],
+                patch[src + 3u * patch_stride[2]]);
+            const ulong dst = bank_base + (ulong(start) + index.y) * shape.w;
+            *reinterpret_cast<device ushort4*>(out + dst) = incoming;
+        }
+        if (bank == out) return;
+        const uint workers = ctrl.x;
+        const uint aligned = ctrl.y;
+        for (ulong row = index.y; row < shape.y; row += workers) {
+            if (valid && row >= ulong(start) && row < ulong(start) + shape.z) continue;
+            const ulong src = batch * bank_stride[0] +
+                              row * bank_stride[1] +
+                              feature * bank_stride[2];
+            const ushort4 old = aligned
+                ? *reinterpret_cast<const device ushort4*>(bank + src)
+                : ushort4(bank[src], bank[src + bank_stride[2]],
+                          bank[src + 2u * bank_stride[2]], bank[src + 3u * bank_stride[2]]);
+            *reinterpret_cast<device ushort4*>(out + bank_base + row * shape.w) = old;
+        }
+    })";
+
 constexpr auto kCommitKvName = "custom_kernel_mtplx_commit_kv_pair";
 constexpr auto kCommitKvSource = R"(
     #include <metal_stdlib>
@@ -214,6 +332,122 @@ void release_sibling_inputs(const std::vector<mx::array>& inputs, std::vector<mx
     if (&out.inputs() != &inputs) out.inputs().clear();
   }
 }
+
+class WriteKvPairRows final : public mx::Primitive {
+ public:
+  using Primitive::Primitive;
+  const char* name() const override { return kWriteKvPairName; }
+  bool is_equivalent(const mx::Primitive&) const override { return true; }
+  std::vector<mx::Shape> output_shapes(const std::vector<mx::array>& inputs) override {
+    return {inputs[0].shape(), inputs[1].shape()};
+  }
+  void eval_cpu(const std::vector<mx::array>&, std::vector<mx::array>&) override {
+    throw std::invalid_argument("write_kv_pair_rows requires a Metal stream");
+  }
+  void eval_gpu(const std::vector<mx::array>& inputs, std::vector<mx::array>& outputs) override {
+    release_sibling_inputs(inputs, outputs);
+    const auto& in_k = inputs[0];
+    const auto& in_v = inputs[1];
+    const auto& new_k = inputs[2];
+    const auto& new_v = inputs[3];
+    auto& out_k = outputs[0];
+    auto& out_v = outputs[1];
+
+    const uint32_t aligned_k = (in_k.flags().row_contiguous && in_k.offset() % 8 == 0) ? 1u : 0u;
+    const uint32_t aligned_v = (in_v.flags().row_contiguous && in_v.offset() % 8 == 0) ? 1u : 0u;
+    if (aligned_k && in_k.is_donatable()) {
+      out_k.copy_shared_buffer(in_k);
+    } else {
+      out_k.set_data(mx::allocator::malloc(out_k.nbytes()));
+    }
+    if (aligned_v && in_v.is_donatable()) {
+      out_v.copy_shared_buffer(in_v);
+    } else {
+      out_v.set_data(mx::allocator::malloc(out_v.nbytes()));
+    }
+
+    auto& device = mx::metal::device(stream().device);
+    auto* library = device.get_library(kWriteKvPairName, [] { return std::string(kWriteKvPairSource); });
+    auto* kernel = device.get_kernel(kWriteKvPairName, library);
+    auto& encoder = mx::metal::get_command_encoder(stream());
+    encoder.set_compute_pipeline_state(kernel);
+    encoder.set_input_array(in_k, 0);
+    encoder.set_input_array(in_v, 1);
+    encoder.set_input_array(new_k, 2);
+    encoder.set_input_array(new_v, 3);
+    encoder.set_input_array(inputs[4], 4);
+    encoder.set_output_array(out_k, 5);
+    encoder.set_output_array(out_v, 6);
+    const uint32_t shape[] = {
+        uint32_t(in_k.shape(1)),
+        uint32_t(in_k.shape(2)),
+        uint32_t(new_k.shape(2)),
+        uint32_t(in_k.shape(3)),
+    };
+    const uint32_t workers = std::min(shape[1], std::max(shape[2], 64u));
+    const uint32_t ctrl[] = {workers, aligned_k | (aligned_v << 1u)};
+    encoder.set_bytes(shape, 4, 7);
+    encoder.set_bytes(ctrl, 2, 8);
+    encoder.set_vector_bytes(new_k.strides(), 9);
+    encoder.set_vector_bytes(new_v.strides(), 10);
+    encoder.set_vector_bytes(in_k.strides(), 11);
+    encoder.set_vector_bytes(in_v.strides(), 12);
+    MTL::Size grid(shape[3] / 4, workers, size_t(in_k.shape(0)) * shape[0]);
+    const uint32_t max_tpg = uint32_t(kernel->maxTotalThreadsPerThreadgroup());
+    const uint32_t tg_x = std::min<uint32_t>(uint32_t(grid.width), max_tpg);
+    const uint32_t tg_y = std::min<uint32_t>(workers, std::max<uint32_t>(1u, std::min<uint32_t>(8u, max_tpg / tg_x)));
+    encoder.dispatch_threads(grid, MTL::Size(tg_x, tg_y, 1));
+  }
+};
+
+class WriteRows3d final : public mx::UnaryPrimitive {
+ public:
+  using UnaryPrimitive::UnaryPrimitive;
+  const char* name() const override { return kWriteRows3dName; }
+  bool is_equivalent(const mx::Primitive&) const override { return true; }
+  std::vector<mx::Shape> output_shapes(const std::vector<mx::array>& inputs) override {
+    return {inputs[0].shape()};
+  }
+  void eval_cpu(const std::vector<mx::array>&, mx::array&) override {
+    throw std::invalid_argument("write_rows_3d requires a Metal stream");
+  }
+  void eval_gpu(const std::vector<mx::array>& inputs, mx::array& out) override {
+    const auto& bank = inputs[0];
+    const auto& rows = inputs[1];
+    const uint32_t aligned = (bank.flags().row_contiguous && bank.offset() % 8 == 0) ? 1u : 0u;
+    if (aligned && bank.is_donatable()) {
+      out.copy_shared_buffer(bank);
+    } else {
+      out.set_data(mx::allocator::malloc(out.nbytes()));
+    }
+    auto& device = mx::metal::device(stream().device);
+    auto* library = device.get_library(kWriteRows3dName, [] { return std::string(kWriteRows3dSource); });
+    auto* kernel = device.get_kernel(kWriteRows3dName, library);
+    auto& encoder = mx::metal::get_command_encoder(stream());
+    encoder.set_compute_pipeline_state(kernel);
+    encoder.set_input_array(bank, 0);
+    encoder.set_input_array(rows, 1);
+    encoder.set_input_array(inputs[2], 2);
+    encoder.set_output_array(out, 3);
+    const uint32_t shape[] = {
+        uint32_t(bank.shape(0)),
+        uint32_t(bank.shape(1)),
+        uint32_t(rows.shape(1)),
+        uint32_t(bank.shape(2)),
+    };
+    const uint32_t workers = std::min(shape[1], std::max(shape[2], 64u));
+    const uint32_t ctrl[] = {workers, aligned};
+    encoder.set_bytes(shape, 4, 4);
+    encoder.set_bytes(ctrl, 2, 5);
+    encoder.set_vector_bytes(rows.strides(), 6);
+    encoder.set_vector_bytes(bank.strides(), 7);
+    MTL::Size grid(shape[3] / 4, workers, size_t(shape[0]));
+    const uint32_t max_tpg = uint32_t(kernel->maxTotalThreadsPerThreadgroup());
+    const uint32_t tg_x = std::min<uint32_t>(uint32_t(grid.width), max_tpg);
+    const uint32_t tg_y = std::min<uint32_t>(workers, std::max<uint32_t>(1u, std::min<uint32_t>(8u, max_tpg / tg_x)));
+    encoder.dispatch_threads(grid, MTL::Size(tg_x, tg_y, 1));
+  }
+};
 
 class CommitKvPair final : public mx::Primitive {
  public:
@@ -656,6 +890,43 @@ mx::array write_history_rows(const mx::array& history, const mx::array& rows, co
   }
   return mx::array(history.shape(), history.dtype(), std::make_shared<WriteHistoryRows>(mx::to_stream({})),
                    {history, rows, offset});
+}
+
+std::pair<mx::array, mx::array> write_kv_pair_rows(
+    const mx::array& keys,
+    const mx::array& values,
+    const mx::array& new_k,
+    const mx::array& new_v,
+    const mx::array& offset) {
+  if (keys.ndim() != 4 || values.ndim() != 4 || new_k.ndim() != 4 || new_v.ndim() != 4 ||
+      keys.shape() != values.shape() || new_k.shape() != new_v.shape() ||
+      keys.shape(0) != new_k.shape(0) || keys.shape(1) != new_k.shape(1) ||
+      keys.shape(3) != new_k.shape(3) || keys.shape(3) % 4 != 0 ||
+      !new_k.size() || keys.shape(2) < new_k.shape(2) ||
+      keys.dtype() != values.dtype() || keys.dtype() != new_k.dtype() ||
+      keys.dtype() != new_v.dtype() ||
+      (keys.dtype() != mx::float16 && keys.dtype() != mx::bfloat16) ||
+      !valid_scalar_index(offset)) {
+    throw std::invalid_argument("write_kv_pair_rows: incompatible KV cache, rows or offset");
+  }
+  auto outs = mx::array::make_arrays(
+      {keys.shape(), values.shape()},
+      {keys.dtype(), values.dtype()},
+      std::make_shared<WriteKvPairRows>(mx::to_stream({})),
+      {keys, values, new_k, new_v, offset});
+  return {std::move(outs[0]), std::move(outs[1])};
+}
+
+mx::array write_rows_3d(const mx::array& bank, const mx::array& rows, const mx::array& offset) {
+  if (bank.ndim() != 3 || rows.ndim() != 3 || bank.shape(0) != rows.shape(0) ||
+      bank.shape(2) != rows.shape(2) || bank.shape(2) % 4 != 0 ||
+      !rows.size() || bank.shape(1) < rows.shape(1) || bank.dtype() != rows.dtype() ||
+      (bank.dtype() != mx::float16 && bank.dtype() != mx::bfloat16) ||
+      !valid_scalar_index(offset)) {
+    throw std::invalid_argument("write_rows_3d: incompatible 3D bank, rows or offset");
+  }
+  return mx::array(
+      bank.shape(), bank.dtype(), std::make_shared<WriteRows3d>(mx::to_stream({})), {bank, rows, offset});
 }
 
 std::pair<mx::array, mx::array> commit_kv_pair(

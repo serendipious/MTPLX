@@ -1,0 +1,12 @@
+{
+  "routed_only_pure_100pct_cold_ternary_shadow_cosine": 0.7718,
+  "routed_only_hobbit_w009_cosine": 0.97343,
+  "hobbit_cold_misses_fetched": 6,
+  "hobbit_cold_misses_shadowed": 24,
+  "hobbit_shadow_absorbed_pct": 80.0,
+  "hobbit_io_mib": 15.82,
+  "hobbit_io_ms": 3.37,
+  "exact_cold_io_mib": 63.28,
+  "exact_cold_io_ms": 10.44,
+  "exact_cold_vs_hot_max_abs_err": 0.0
+}

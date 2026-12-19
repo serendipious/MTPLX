@@ -903,7 +903,11 @@ def _block_contract_reason(block: Any, layer: Any = None, *, rows: int = 4) -> O
     ):
         return f"unsupported geometry/packing ({geom}, {packing}, rows={rows}, dtype={dtype})"
 
-    routed = block.switch_mlp
+    if getattr(block, "_dual_tier_moe", None) is not None:
+        return "block uses DualTierMoeLayer"
+    routed = getattr(block, "switch_mlp", None)
+    if routed is None:
+        return "block has no resident switch_mlp"
     if str(getattr(block.gate, "mode", "")) != "affine":
         return "gate is not affine quantized"
     for name, owner, allowed_modes in (

@@ -13509,6 +13509,9 @@ def _cmd_serve_public_impl(args: Any) -> int:
         )
     if bool(getattr(args, "experimental_mtp_cohorts", False)):
         cmd.append("--experimental-mtp-cohorts")
+    workspace_root = getattr(args, "workspace_root", None)
+    if workspace_root:
+        cmd.extend(["--workspace-root", str(workspace_root)])
     ssd_session_cache = str(getattr(args, "ssd_session_cache", "on") or "on")
     cmd.extend(["--ssd-session-cache", ssd_session_cache])
     ssd_dir = getattr(args, "ssd_session_cache_dir", None)
@@ -15836,6 +15839,9 @@ def _batching_command_suffix(
             parts.extend([flag, shlex.quote(str(value))])
     if bool(getattr(args, "experimental_mtp_cohorts", False)):
         parts.append("--experimental-mtp-cohorts")
+    workspace_root = getattr(args, "workspace_root", None)
+    if workspace_root:
+        cmd.extend(["--workspace-root", str(workspace_root)])
     ssd_session_cache = str(getattr(args, "ssd_session_cache", "on") or "on")
     # Emit the mode unconditionally, "off" included: these generated
     # commands are re-parsed by CLIs whose own default is "on"

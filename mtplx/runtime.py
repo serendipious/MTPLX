@@ -75,16 +75,47 @@ def _detect_total_system_memory_bytes() -> int | None:
 
 
 PLE_PIN_METADATA_AUTO_OFF_RAM_BYTES = 32 * 1024**3
+PLE_PIN_METADATA_MIN_HEADROOM_BYTES = 16 * 1024**3
 _PLE_PIN_META_ENV = "MTPLX_PLE_PIN_META"
 PLE_NOCACHE_AUTO_ON_RAM_BYTES = 36 * 1024**3
 _PLE_NOCACHE_ENV = "MTPLX_PLE_NOCACHE"
 
 
-def pin_metadata_enabled(total_memory_bytes: int | None = None) -> bool:
+def _parse_env_budget_bytes() -> int | None:
+    raw = (os.environ.get("MTPLX_MEMORY_BUDGET") or "").strip().lower()
+    if not raw:
+        return None
+    if raw.isdigit():
+        val = int(raw)
+        return val if val > 0 else None
+    for suffix, mult in (
+        ("tib", 1024**4), ("tb", 1024**4), ("t", 1024**4),
+        ("gib", 1024**3), ("gb", 1024**3), ("g", 1024**3),
+        ("mib", 1024**2), ("mb", 1024**2), ("m", 1024**2),
+        ("kib", 1024), ("kb", 1024), ("k", 1024),
+    ):
+        if raw.endswith(suffix):
+            try:
+                val = int(float(raw[: -len(suffix)].strip()) * mult)
+                return val if val > 0 else None
+            except ValueError:
+                return None
+    return None
+
+
+def pin_metadata_enabled(
+    total_memory_bytes: int | None = None,
+    *,
+    budget_bytes: int | None = None,
+    weight_bytes: int | None = None,
+) -> bool:
     """Return whether PLE/n-gram scale and bias RAM pinning is enabled.
 
-    Explicit ``MTPLX_PLE_PIN_META`` overrides always win. When unset, auto-OFF
-    on Macs with <= 32 GiB physical RAM so small Macs avoid excess wired memory.
+    Explicit ``MTPLX_PLE_PIN_META`` overrides always win. When unset, auto-OFF:
+    - on Macs with <= 32 GiB physical RAM (or an explicit memory budget <= 32 GiB), or
+    - whenever ``weight_bytes`` leaves less than 16 GiB headroom inside the
+      effective memory envelope (e.g., 125B Flash-Next under a 40-64 GiB cap),
+      reclaiming ~2-6 GiB of wired scale/bias RAM.
     """
 
     raw = os.environ.get(_PLE_PIN_META_ENV)
@@ -99,7 +130,24 @@ def pin_metadata_enabled(total_memory_bytes: int | None = None) -> bool:
         if total_memory_bytes is None
         else int(total_memory_bytes)
     )
-    if total is not None and total <= PLE_PIN_METADATA_AUTO_OFF_RAM_BYTES:
+    eff_budget = (
+        int(budget_bytes)
+        if budget_bytes is not None and int(budget_bytes) > 0
+        else _parse_env_budget_bytes()
+    )
+    envelope = (
+        min(total, eff_budget)
+        if (total is not None and eff_budget is not None)
+        else (eff_budget if eff_budget is not None else total)
+    )
+    if envelope is not None and envelope <= PLE_PIN_METADATA_AUTO_OFF_RAM_BYTES:
+        return False
+    if (
+        envelope is not None
+        and weight_bytes is not None
+        and int(weight_bytes) > 0
+        and (int(envelope) - int(weight_bytes)) < PLE_PIN_METADATA_MIN_HEADROOM_BYTES
+    ):
         return False
     return True
 
@@ -574,6 +622,8 @@ class MTPLXRuntime:
         from .compiled_forward import CompiledARForward, compile_forward_enabled
 
         if not compile_forward_enabled() or not cache:
+            return None
+        if getattr(self.model, "_dual_tier_runtime", None) is not None:
             return None
         from .dense_mrope import dense_mrope_state
 
@@ -1623,8 +1673,28 @@ def load(
             qwen4_fixed_verify_enabled,
         )
 
-        if qwen4_fixed_verify_enabled():
+        has_dual_tier = getattr(runtime.model, "_dual_tier_runtime", None) is not None
+        _dt_text_m = getattr(runtime.model, "language_model", None) or runtime.model
+        _dt_inner = getattr(_dt_text_m, "model", None) or _dt_text_m
+        has_zero_sync_dt = has_dual_tier and bool(
+            getattr(_dt_inner, "_has_zero_sync_dual_tier", False)
+        )
+        dual_tier_native_verify = has_zero_sync_dt and os.environ.get(
+            "MTPLX_DUAL_TIER_NATIVE_VERIFY", "1"
+        ).strip().lower() not in ("0", "false", "no", "off")
+        dual_tier_non_moe_fusions = has_dual_tier and os.environ.get(
+            "MTPLX_DUAL_TIER_NON_MOE_FUSIONS", "1"
+        ).strip().lower() not in ("0", "false", "no", "off")
+        if qwen4_fixed_verify_enabled() or dual_tier_non_moe_fusions:
             qwen4_verify_report = install_qwen4_fixed_verify_route(runtime)
+            if has_dual_tier and not dual_tier_native_verify:
+                # Keep all Class-A non-MoE Metal fusions (gdn_rows_fused, gdn_commit,
+                # hc_verify_read, qsa_pooled_row, qsa_rope_idx, native qwen4.draft),
+                # while keeping the compiled-verify trunk trace off for non-zero-sync DualTier.
+                runtime.qwen4_fixed_m4_compiled_verify = False
+                qwen4_verify_report = {**qwen4_verify_report, "dual_tier_non_moe_only": True}
+            elif dual_tier_native_verify:
+                qwen4_verify_report = {**qwen4_verify_report, "dual_tier_native_verify": True}
             runtime.qwen4_fixed_verify_report = qwen4_verify_report
             logger.info("[qwen4-fixed-M4-verify] %s", qwen4_verify_report)
         from .qwen4_m4_stage3 import (
@@ -1638,7 +1708,7 @@ def load(
             residual_tail_enabled,
             routed_glu_enabled,
         ) = qwen4_m4_stage3_flags()
-        if m4_stage3_enabled:
+        if m4_stage3_enabled and not has_dual_tier:
             qwen4_m4_stage3_report = install_qwen4_m4_stage3(
                 runtime,
                 routed_down_reduce_enabled=routed_reduce_enabled,
@@ -1646,6 +1716,8 @@ def load(
                 routed_glu_enabled=routed_glu_enabled,
             )
             logger.info("[qwen4-M4-stage3] %s", qwen4_m4_stage3_report)
+        elif has_dual_tier:
+            logger.info("[qwen4-M4-stage3] skipped (Dual-Tier NVMe + trit5 MoE active)")
         # A transformed trunk has no stable on-disk identity for its reference outputs.
         lut4_proofs = None
         quant = config.get("quantization") or {}
@@ -2054,6 +2126,122 @@ def _model_classes_for_config(config: dict[str, Any]) -> tuple[type, type] | Non
     return Model, ModelArgs
 
 
+def _load_dual_tier_base_model(
+    path: Path,
+    config: dict[str, Any],
+    model_classes: tuple[Any, Any],
+    dt_dir: Path,
+) -> Any:
+    """Zero-OOM loader for self-contained dense-only Dual-Tier MoE packs.
+
+    Reads only the dense non-expert shards referenced in ``model.safetensors.index.json``,
+    strips ``layer.mlp.switch_mlp`` BEFORE ``nn.quantize`` and ``mx.eval(model.parameters())``
+    so 60+ GiB of placeholder routed expert tensors are NEVER allocated in RAM, then
+    attaches ``DualTierRuntime`` (zero-copy GPU SoA hot slabs + ``trit5`` cold shadows).
+    """
+    import json as _json
+    import mlx.core as mx
+    import mlx.nn as nn
+    from .dual_tier_moe import attach_dual_tier_to_model
+
+    # Under Dual-Tier MoE (~36-38 GiB weights), prevent the 32 GiB SSD n-gram
+    # sidecar from pinning ~6 GiB of host metadata or pre-reading 27 GiB into
+    # macOS page cache (which triggers HTTP 507 memory-pressure refusals on 64 GB).
+    os.environ.setdefault("MTPLX_PLE_PIN_META", "0")
+    os.environ.setdefault("MTPLX_PLE_NOCACHE", "1")
+    if os.environ.get("MTPLX_NGRAM_PREWARM", "auto").strip().lower() in ("", "auto"):
+        os.environ["MTPLX_NGRAM_PREWARM"] = "off"
+
+    # Flash-Next 125B RSI-proven Dual-Tier fast defaults (7.2x speedup: 10.9 -> 78.2 tok/s
+    # inside 38.6 GiB peak RAM). All use setdefault so explicit operator env vars always win.
+    os.environ.setdefault("MTPLX_DUAL_TIER_MODE", "hobbit")
+    os.environ.setdefault("MTPLX_DUAL_TIER_HOT_FRACTION", "0.13")
+    os.environ.setdefault("MTPLX_DUAL_TIER_HOBBIT_MIN_W", "0.12")
+    os.environ.setdefault("MTPLX_DUAL_TIER_ASYNC_PROMOTE", "1")
+    os.environ.setdefault("MTPLX_DUAL_TIER_HOBBIT_SYNC_W", "1.0")
+    os.environ.setdefault("MTPLX_DUAL_TIER_ZERO_SYNC", "1")
+    os.environ.setdefault("MTPLX_DUAL_TIER_ASYNC_MAX_K", "2")
+    os.environ.setdefault("MTPLX_DUAL_TIER_ASYNC_ROUND_BUDGET", "10")
+    os.environ.setdefault("MTPLX_DUAL_TIER_PROMOTE_EVERY", "3")
+    os.environ.setdefault("MTPLX_DUAL_TIER_PREFILL_WARM_K", "24")
+    os.environ.setdefault("MTPLX_FAMILY_CAPTURE_COMMIT", "1")
+    os.environ.setdefault("MTPLX_NATIVE_ENGINE_COMMIT", "1")
+    os.environ.setdefault("MTPLX_COMPILED_GDN", "1")
+    os.environ.setdefault("MTPLX_FUSED_GDN_INPROJ", "1")
+    os.environ.setdefault("MTPLX_COMPILED_VERIFY", "1")
+    os.environ.setdefault("MTPLX_QWEN4_FIXED_M4_VERIFY", "1")
+    os.environ.setdefault("MTPLX_QWEN4_DRAFT_PROGRAM", "1")
+    os.environ.setdefault("MTPLX_QWEN4_DRAFT_PROGRAM_NATIVE", "1")
+
+    manifest = _json.loads((dt_dir / "dual_tier_manifest.json").read_text(encoding="utf-8"))
+    idx_path = path / "model.safetensors.index.json"
+    weights: dict[str, mx.array] = {}
+    if idx_path.is_file():
+        wm = _json.loads(idx_path.read_text(encoding="utf-8")).get("weight_map", {})
+        shard_names = sorted(set(wm.values()))
+        for sh in shard_names:
+            sh_path = path / sh
+            if sh_path.is_file():
+                weights.update(mx.load(str(sh_path)))
+    else:
+        for wf in sorted(path.glob("dense-*.safetensors")) + sorted(path.glob("model*.safetensors")):
+            weights.update(mx.load(str(wf)))
+
+    model_class, model_args_class = model_classes
+    model_args = model_args_class.from_dict(config)
+    model = model_class(model_args)
+
+    # Strip switch_mlp on every Dual-Tier layer BEFORE quantize/eval so 63+ GiB
+    # of uninitialized placeholder routed experts are NEVER materialized in RAM!
+    text_m = getattr(model, "language_model", None) or model
+    inner = getattr(text_m, "model", None) or text_m
+    model_layers = getattr(inner, "layers", None) or []
+    for l_idx in manifest.get("layers", []):
+        if 0 <= int(l_idx) < len(model_layers):
+            mlp = getattr(model_layers[int(l_idx)], "mlp", None)
+            if mlp is not None and hasattr(mlp, "switch_mlp"):
+                mlp.switch_mlp = None
+
+    if hasattr(model, "sanitize"):
+        weights = model.sanitize(weights)
+
+    quantization = config.get("quantization")
+    if quantization is not None:
+        def _class_predicate(p: str, m: Any) -> Any:
+            if ".mlp.switch_mlp" in p:
+                return False
+            if p in quantization:
+                return quantization[p]
+            if not hasattr(m, "to_quantized"):
+                return False
+            return f"{p}.scales" in weights
+
+        nn.quantize(
+            model,
+            group_size=quantization["group_size"],
+            bits=quantization["bits"],
+            mode=quantization.get("mode", "affine"),
+            class_predicate=_class_predicate,
+        )
+
+    model.eval()
+    model.load_weights(list(weights.items()), strict=False)
+    del weights
+    mx.eval(model.parameters())
+    mx.clear_cache()
+
+    dt_rt = attach_dual_tier_to_model(model, dt_dir, free_resident_switch_mlp=True)
+    dt_st = dt_rt.stats()
+    logger.info(
+        "[dual-tier] zero-OOM loaded %d layers from %s (hot_slab=%.2f GiB, shadow=%.2f GiB)",
+        len(dt_rt.layers),
+        dt_dir,
+        dt_st["hot_slab_gib"],
+        dt_st["shadow_ram_gib"],
+    )
+    return model
+
+
 def _load_base_model(path: Path, config: dict[str, Any]) -> tuple[Any, Any]:
     if (
         config.get("architectures") == ["LagunaForCausalLM"]
@@ -2083,7 +2271,24 @@ def _load_base_model(path: Path, config: dict[str, Any]) -> tuple[Any, Any]:
                 "quantization": module_quantization,
                 "quantization_config": module_quantization,
             }
-        model, _loaded_config = load_model(path, **load_kwargs)
+        from .dual_tier_moe import attach_dual_tier_to_model, resolve_dual_tier_dir
+
+        dt_dir = resolve_dual_tier_dir(path)
+        if dt_dir is not None and dt_dir == path:
+            # Self-contained Dual-Tier pack stores dense weights only in dense-*.safetensors;
+            # strip switch_mlp BEFORE quantize/eval so 60+ GiB placeholders are never allocated.
+            model = _load_dual_tier_base_model(path, config, model_classes, dt_dir)
+        else:
+            model, _loaded_config = load_model(path, **load_kwargs)
+            if dt_dir is not None:
+                dt_rt = attach_dual_tier_to_model(model, dt_dir)
+                logger.info(
+                    "[dual-tier] attached %d layers from %s (hot_slab=%.2f GiB, shadow=%.2f GiB)",
+                    len(dt_rt.layers),
+                    dt_dir,
+                    dt_rt.stats()["hot_slab_gib"],
+                    dt_rt.stats()["shadow_ram_gib"],
+                )
         # In-tree models with SSD-resident sidecars (e.g. the qwen4_exp
         # n-gram table) finish wiring here — after weights, before serving.
         post_load = getattr(model, "post_weight_load", None)

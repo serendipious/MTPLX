@@ -2842,7 +2842,41 @@ class SparseMoeBlock(_Qwen3NextSparseMoeBlock):
         _v3_route_count("moe_v3_affine_panel")
         return (routed + shared).astype(x.dtype)
 
+    def _dual_tier_call(self, x: mx.array, dual_tier: Any) -> mx.array:
+        """Execute routed experts via DualTierMoeLayer (Hot 4-bit NVMe slab + 1.58b shadow)."""
+        is_verify = current_attention_phase() == "decode_verify"
+        is_prefill = current_attention_phase() == "prefill"
+        gates = mx.softmax(self.gate(x), axis=-1, precise=True)
+        k = self.top_k
+        inds = mx.argpartition(gates, kth=-k, axis=-1)[..., -k:]
+        scores = mx.take_along_axis(gates, inds, axis=-1)
+        if self.norm_topk_prob:
+            scores = scores / scores.sum(axis=-1, keepdims=True)
+        rows = int(x.size // int(x.shape[-1]))
+        flat_x = x.reshape(rows, int(x.shape[-1]))
+        flat_inds = inds.reshape(rows, k)
+        flat_scores = scores.reshape(rows, k)
+        mode = dual_tier.default_mode
+        if is_prefill and dual_tier.shadow_prefill and rows > 8:
+            mode = "shadow_only"
+        if is_verify:
+            shared = attention_gate(self.shared_expert(x), self.shared_expert_gate(x))
+        else:
+            shared = mx.sigmoid(self.shared_expert_gate(x)) * self.shared_expert(x)
+        routed_plus_shared, _telemetry = dual_tier.forward(
+            flat_x,
+            flat_inds,
+            flat_scores,
+            mode=mode,
+            hobbit_min_weight=dual_tier.default_hobbit_min_weight,
+            shared_out=shared.reshape(rows, int(x.shape[-1])),
+        )
+        return routed_plus_shared.reshape(x.shape).astype(x.dtype)
+
     def __call__(self, x: mx.array) -> mx.array:
+        dual_tier = getattr(self, "_dual_tier_moe", None)
+        if dual_tier is not None:
+            return self._dual_tier_call(x, dual_tier)
         # Fused decode path (MTPLX_FUSED_MOE_DECODE=1 + sanitize-fused gu
         # weights): collapses gate_up -> GLU -> down -> weighted-sum into two
         # dispatches. Requires 4-bit affine at a shipped forge group size
@@ -7893,7 +7927,14 @@ class QSAIndexer(nn.Module):
                 num_blocks=max_new,
             )
             qsa_pooled_row.note_engaged()
-            pooled = mx.slice_update(pooled, merged, safe_base, axes=(1,))
+            from mtplx.graphbank import try_write_rows_3d
+
+            fused_pooled = try_write_rows_3d(pooled, merged, safe_base)
+            pooled = (
+                fused_pooled
+                if fused_pooled is not None
+                else mx.slice_update(pooled, merged, safe_base, axes=(1,))
+            )
             cache.pooled = pooled
             return pooled
         nb_total = None if partial_inplace else (total // self.ratio)
@@ -14078,6 +14119,10 @@ class Qwen4ExpTextModel(nn.Module):
                 and ssm_mask is None
                 and _DEFERRED_GDN_PREV_KEEP.get() is None
                 and not self._gdn_compile_explicit_off
+                and (
+                    not getattr(self, "_has_dual_tier_moe", False)
+                    or getattr(self, "_has_zero_sync_dual_tier", False)
+                )
                 and self._gdn_compiled_env
                 and cache[self.ssm_idx] is not None
             ):
@@ -14266,6 +14311,14 @@ class Qwen4ExpTextModel(nn.Module):
     ):
         layers = [self.layers[i] for i in idxs]
         last_li = len(layers) - 1
+        dt_layers = [getattr(getattr(layer, "mlp", None), "_dual_tier_moe", None) for layer in layers]
+        dt_zero_sync = bool(
+            dt_layers
+            and all(
+                dt is not None and getattr(dt, "zero_sync", False) and dt.default_mode == "hobbit"
+                for dt in dt_layers
+            )
+        )
 
         def step(h, *args):
             if has_pending_in:
@@ -14274,8 +14327,11 @@ class Qwen4ExpTextModel(nn.Module):
             else:
                 pending = None
                 flat = args
+            n_state_args = 2 * len(layers)
+            dt_smaps = flat[n_state_args:] if dt_zero_sync else ()
             out_states = []
             rows = []
+            dt_routes = []
             k = 0
             for li, layer in enumerate(layers):
                 c = ArraysCache(size=2)
@@ -14290,28 +14346,36 @@ class Qwen4ExpTextModel(nn.Module):
                         or (li == last_li and defer_out)
                     )
                 )
-                # A traced body: the decode-width lanes read the compiled
-                # lowering's tables here (mtplx.kernels.launch_cuts) and
-                # row-stable greedy verify must defer mx.eval proofs outside trace.
-                with _launch_cuts_traced_body(), compiled_step_body():
-                    if layer_is_base:
-                        out_l = layer(
-                            h,
-                            input_ids=None,
-                            ssm_mask=None,
-                            cache=c,
-                            pending=pending,
-                            defer_combine=can_defer,
-                        )
-                        if can_defer:
-                            h, pending = out_l
+                if dt_zero_sync:
+                    dt_layers[li]._compiled_slot_map_override = dt_smaps[li]
+                    dt_layers[li]._compiled_routing_capture = dt_routes
+                try:
+                    # A traced body: the decode-width lanes read the compiled
+                    # lowering's tables here (mtplx.kernels.launch_cuts) and
+                    # row-stable greedy verify must defer mx.eval proofs outside trace.
+                    with _launch_cuts_traced_body(), compiled_step_body():
+                        if layer_is_base:
+                            out_l = layer(
+                                h,
+                                input_ids=None,
+                                ssm_mask=None,
+                                cache=c,
+                                pending=pending,
+                                defer_combine=can_defer,
+                            )
+                            if can_defer:
+                                h, pending = out_l
+                            else:
+                                h, pending = out_l, None
                         else:
-                            h, pending = out_l, None
-                    else:
-                        if pending is not None:
-                            h = _hyper_residual_write(h, *pending)
-                            pending = None
-                        h = layer(h, input_ids=None, ssm_mask=None, cache=c)
+                            if pending is not None:
+                                h = _hyper_residual_write(h, *pending)
+                                pending = None
+                            h = layer(h, input_ids=None, ssm_mask=None, cache=c)
+                finally:
+                    if dt_zero_sync:
+                        dt_layers[li]._compiled_slot_map_override = None
+                        dt_layers[li]._compiled_routing_capture = None
                 out_states.extend((c[0], c[1]))
                 if capture:
                     # __call__ ran under the capture scope during THIS trace,
@@ -14319,10 +14383,10 @@ class Qwen4ExpTextModel(nn.Module):
                     # them as compiled outputs.
                     rows.extend(c._mtplx_verify_rows)
             if defer_out and pending is not None:
-                return (h, pending[0], pending[1], *out_states, *rows)
+                return (h, pending[0], pending[1], *out_states, *rows, *dt_routes)
             if pending is not None:
                 h = _hyper_residual_write(h, *pending)
-            return (h, *out_states, *rows)
+            return (h, *out_states, *rows, *dt_routes)
 
         return mx.compile(step)
 
@@ -14365,6 +14429,9 @@ class Qwen4ExpTextModel(nn.Module):
         return fn
 
     def _decode_layers_compiled(self, h, inputs, cache, *, pending_ple_handles=None):
+        dt_rt = getattr(self, "_dual_tier_runtime_ref", None)
+        if dt_rt is not None and getattr(self, "_has_zero_sync_dual_tier", False):
+            dt_rt.prepare_round()
         if self._decode_runs is None:
             self._decode_runs = self._build_decode_runs()
         capture = _VERIFY_CAPTURE.get()
@@ -14476,7 +14543,23 @@ class Qwen4ExpTextModel(nn.Module):
                 has_pending_in=has_pending_in,
                 defer_out=defer_out,
             )
-            call_args = (pending[0], pending[1], *flat) if has_pending_in else tuple(flat)
+            dt_run_layers = [
+                getattr(getattr(self.layers[i], "mlp", None), "_dual_tier_moe", None)
+                for i in idxs
+            ]
+            dt_run_zero_sync = bool(
+                dt_run_layers
+                and all(
+                    dt is not None and getattr(dt, "zero_sync", False) and dt.default_mode == "hobbit"
+                    for dt in dt_run_layers
+                )
+            )
+            dt_smap_args = tuple(dt._gpu_slot_map for dt in dt_run_layers) if dt_run_zero_sync else ()
+            call_args = (
+                (pending[0], pending[1], *flat, *dt_smap_args)
+                if has_pending_in
+                else (*flat, *dt_smap_args)
+            )
             out = fn(h, *call_args)
             h = out[0]
             if defer_out:
@@ -14493,6 +14576,12 @@ class Qwen4ExpTextModel(nn.Module):
                 for i in idxs:
                     cache[i]._mtplx_verify_rows = tuple(out[k : k + 6])
                     k += 6
+            if dt_run_zero_sync:
+                for dt in dt_run_layers:
+                    dt._last_routing = (out[k], out[k + 1], dt.default_hobbit_min_weight)
+                    dt._pending_gpu_out = h
+                    dt.total_calls += 1
+                    k += 2
             if pending_ple_handles and (idxs[-1] + 1) in pending_ple_handles:
                 mx.async_eval(h)
         if pending is not None:
@@ -15697,6 +15786,10 @@ class Model(nn.Module):
             for f in root.glob("*.safetensors")
             if not f.name.startswith("ngram-table")
         )
+        dt_rt = getattr(self, "_dual_tier_runtime", None)
+        if dt_rt is not None:
+            dt_st = dt_rt.stats()
+            weights_bytes += int((dt_st["hot_slab_gib"] + dt_st["shadow_ram_gib"]) * (1024**3))
         from mtplx.kernels.ple_gpu_resident import (
             GpuResidentPLETable,
             _extract_embedding_params,

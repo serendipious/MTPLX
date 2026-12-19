@@ -5867,6 +5867,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_ngram_prewarm_args(serve_memory_group, advanced=True)
     _add_ssd_session_cache_args(serve_memory_group, advanced=True)
+    _add_concise_argument(
+        serve_memory_group,
+        "--workspace-root",
+        default=None,
+        help="Opt-in local repo root for background suffix-index speculative drafting.",
+        full_help="Opt-in local repository directory for read-only background suffix-index speculative drafting (exact verification; respects .gitignore).",
+    )
     _add_paged_kv_quant_args(serve_memory_group, concise=True)
     _add_v3_runtime_knob_args(serve_memory_group, concise=True, advanced_tuning=True)
     _add_compute_mode_args(

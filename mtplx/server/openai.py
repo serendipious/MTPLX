@@ -2382,7 +2382,10 @@ def _explicit_memory_limit_bytes() -> int | None:
 
 
 def _default_mlx_cache_limit_bytes(
-    memory_budget: int | None = None, explicit_limit: int | None = None
+    memory_budget: int | None = None,
+    explicit_limit: int | None = None,
+    *,
+    weight_bytes: int | None = None,
 ) -> int | None:
     """RAM-tiered default for the MLX allocator's freed-buffer cache.
 
@@ -2423,6 +2426,12 @@ def _default_mlx_cache_limit_bytes(
         tight = tight_tier_limit(int(memory_budget))
         if tight is not None:
             return bounded(tight)
+        if (
+            weight_bytes is not None
+            and int(weight_bytes) > 0
+            and (int(memory_budget) - int(weight_bytes)) < 14 * 1024**3
+        ):
+            return bounded(512 * 1024**2)
         return bounded(max(1 * 1024**3, min(8 * 1024**3, memory_budget // 8)))
     total = _total_ram_bytes()
     if total is None:
@@ -2432,6 +2441,12 @@ def _default_mlx_cache_limit_bytes(
     tight = tight_tier_limit(int(total))
     if tight is not None:
         return bounded(tight)
+    if (
+        weight_bytes is not None
+        and int(weight_bytes) > 0
+        and (int(total) - int(weight_bytes)) < 14 * 1024**3
+    ):
+        return bounded(512 * 1024**2)
     if total <= 72 * 1024**3:
         return bounded(4 * 1024**3)
     if total <= 100 * 1024**3:
@@ -43476,11 +43491,16 @@ def _generation_final_prompt_boundaries(
     records = list(getattr(final_state, "prompt_gdn_boundaries", None) or ())
     if not records:
         return []
-    shared = (
-        int(shared_prefix_len)
-        if shared_prefix_len is not None
-        else _shared_prefix_len(prompt_ids, final_token_ids)
-    )
+    gen_ids = getattr(final_state, "generated_token_ids", None) or ()
+    if gen_ids and len(final_token_ids) > len(prompt_ids):
+        live_ids = list(prompt_ids) + [int(t) for t in gen_ids]
+        shared = _shared_prefix_len(live_ids, final_token_ids)
+    else:
+        shared = (
+            int(shared_prefix_len)
+            if shared_prefix_len is not None
+            else _shared_prefix_len(prompt_ids, final_token_ids)
+        )
     return [record for record in records if 0 < int(record[0]) <= shared]
 
 
@@ -56189,6 +56209,41 @@ def create_app(state: ServerState) -> FastAPI:
 
     app = FastAPI(title="MTPLX OpenAI-compatible server", lifespan=lifespan)
     app.state.mtplx = state
+    from mtplx.repo_suffix_automaton import (
+        get_workspace_index as _get_workspace_index,
+        set_default_workspace_root as _set_default_workspace_root,
+        workspace_scope as _workspace_scope,
+    )
+
+    _default_ws = _set_default_workspace_root(getattr(state.args, "workspace_root", None))
+    if _default_ws is not None:
+        _boot_tok = getattr(getattr(state, "runtime", None), "tokenizer", None)
+        if _boot_tok is not None:
+            try:
+                _get_workspace_index(_boot_tok, explicit_root=_default_ws)
+            except Exception:
+                pass
+
+    class _WorkspaceSuffixMiddleware:
+        def __init__(self, asgi_app: Any) -> None:
+            self.asgi_app = asgi_app
+
+        async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope.get("type") != "http":
+                await self.asgi_app(scope, receive, send)
+                return
+            ws_header: str | None = None
+            for k, v in scope.get("headers") or ():
+                if k == b"x-mtplx-workspace":
+                    ws_header = v.decode("utf-8", errors="ignore").strip() or None
+                    break
+            if ws_header is None:
+                await self.asgi_app(scope, receive, send)
+                return
+            with _workspace_scope(ws_header):
+                await self.asgi_app(scope, receive, send)
+
+    app.add_middleware(_WorkspaceSuffixMiddleware)
     # Registered before the auth middleware below so auth stays outermost
     # (the most recently added Starlette middleware runs first): fans only
     # ramp for requests that passed the API-key and rate-limit gates.
@@ -65881,6 +65936,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--experimental-mtp-cohorts",
         action="store_true",
         help="Expose future batched-MTP verify cohorts as experimental; off by default.",
+    )
+    parser.add_argument(
+        "--workspace-root",
+        default=os.environ.get("MTPLX_WORKSPACE_ROOT"),
+        help=(
+            "Opt-in local repository directory for read-only background "
+            "suffix-index speculative drafting (exact verification; respects .gitignore)."
+        ),
     )
     parser.add_argument(
         "--ssd-session-cache",

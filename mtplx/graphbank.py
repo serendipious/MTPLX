@@ -929,8 +929,14 @@ class TensorOffsetKVCache(RotaryOrigin):
             slice_size=values.shape,
         )
         if write_rows is None:
-            self.cache[0] = mx.slice_update(self.cache[0], keys, self.cache[2], axes=(2,))
-            self.cache[1] = mx.slice_update(self.cache[1], values, self.cache[2], axes=(2,))
+            fused = _try_write_kv_pair_rows(
+                self.cache[0], self.cache[1], keys, values, self.cache[2]
+            )
+            if fused is not None:
+                self.cache[0], self.cache[1] = fused
+            else:
+                self.cache[0] = mx.slice_update(self.cache[0], keys, self.cache[2], axes=(2,))
+                self.cache[1] = mx.slice_update(self.cache[1], values, self.cache[2], axes=(2,))
         else:
             self.cache[0] = write_rows(self.cache[0], keys, self.cache[2])
             self.cache[1] = write_rows(self.cache[1], values, self.cache[2])
@@ -1031,6 +1037,88 @@ class TensorOffsetKVCache(RotaryOrigin):
         entry.values = self.cache[1]
         entry.offset = int(self.size()) if self.cache[0] is not None else 0
         return entry
+
+
+def _fused_qsa_cache_write_enabled() -> bool:
+    raw = os.environ.get("MTPLX_FUSED_QSA_CACHE_WRITE", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _try_write_kv_pair_rows(
+    k_bank: mx.array,
+    v_bank: mx.array,
+    new_k: mx.array,
+    new_v: mx.array,
+    offset: mx.array,
+) -> tuple[mx.array, mx.array] | None:
+    if not _fused_qsa_cache_write_enabled():
+        return None
+    if mx.default_device() != mx.gpu:
+        return None
+    if (
+        k_bank.ndim != 4
+        or v_bank.ndim != 4
+        or new_k.ndim != 4
+        or new_v.ndim != 4
+        or k_bank.shape != v_bank.shape
+        or new_k.shape != new_v.shape
+        or k_bank.shape[0] != new_k.shape[0]
+        or k_bank.shape[1] != new_k.shape[1]
+        or k_bank.shape[3] != new_k.shape[3]
+        or k_bank.shape[3] % 4 != 0
+        or k_bank.shape[2] < new_k.shape[2]
+        or k_bank.dtype not in (mx.bfloat16, mx.float16)
+        or v_bank.dtype != k_bank.dtype
+        or new_k.dtype != k_bank.dtype
+        or new_v.dtype != k_bank.dtype
+        or not isinstance(offset, mx.array)
+        or offset.dtype not in (mx.int32, mx.uint32)
+        or offset.size != 1
+        or offset.ndim > 1
+    ):
+        return None
+    from .engine import runtime as _eng_rt
+
+    if not _eng_rt.available():
+        return None
+    fn = getattr(_eng_rt.native_module(), "write_kv_pair_rows", None)
+    if fn is None:
+        return None
+    return fn(k_bank, v_bank, new_k, new_v, offset)
+
+
+def try_write_rows_3d(
+    bank: mx.array,
+    rows: mx.array,
+    offset: mx.array,
+) -> mx.array | None:
+    if not _fused_qsa_cache_write_enabled():
+        return None
+    if mx.default_device() != mx.gpu:
+        return None
+    if (
+        bank.ndim != 3
+        or rows.ndim != 3
+        or bank.shape[0] != rows.shape[0]
+        or bank.shape[2] != rows.shape[2]
+        or bank.shape[2] % 4 != 0
+        or bank.shape[1] < rows.shape[1]
+        or bank.dtype not in (mx.bfloat16, mx.float16)
+        or rows.dtype != bank.dtype
+        or not isinstance(offset, mx.array)
+        or offset.dtype not in (mx.int32, mx.uint32)
+        or offset.size != 1
+        or offset.ndim > 1
+    ):
+        return None
+    from .engine import runtime as _eng_rt
+
+    if not _eng_rt.available():
+        return None
+    fn = getattr(_eng_rt.native_module(), "write_rows_3d", None)
+    if fn is None:
+        return None
+    return fn(bank, rows, offset)
 
 
 class TensorOffsetQSACache:
@@ -1701,15 +1789,23 @@ class TensorOffsetQSACache:
         return mx.swapaxes(self.pooled.astype(mx.float32), 1, 2)[:, None][..., :nb]
 
     def write_raw(self, keys: mx.array) -> None:
-        self.raw_keys = mx.slice_update(
-            self.raw_keys, keys, self.kv.offset, axes=(1,)
-        )
+        fused = try_write_rows_3d(self.raw_keys, keys, self.kv.offset)
+        if fused is not None:
+            self.raw_keys = fused
+        else:
+            self.raw_keys = mx.slice_update(
+                self.raw_keys, keys, self.kv.offset, axes=(1,)
+            )
 
     def write_pooled(self, blocks: mx.array, nb_start, nb_total) -> None:
         del nb_total
-        self.pooled = mx.slice_update(
-            self.pooled, blocks, nb_start, axes=(1,)
-        )
+        fused = try_write_rows_3d(self.pooled, blocks, nb_start)
+        if fused is not None:
+            self.pooled = fused
+        else:
+            self.pooled = mx.slice_update(
+                self.pooled, blocks, nb_start, axes=(1,)
+            )
 
     def size(self) -> int:
         return self.kv.size()

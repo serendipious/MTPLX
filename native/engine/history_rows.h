@@ -15,6 +15,22 @@ namespace mtplx_engine {
 mlx::core::array write_history_rows(
     const mlx::core::array& history, const mlx::core::array& rows, const mlx::core::array& offset);
 
+// Fused single-launch in-place K/V pair writer at dynamic scalar offset (axis=2).
+// Replaces 2x mx.slice_update (4 Metal launches) with 1 Metal launch, donating both
+// K and V banks in-place when sole-owned. Class-A bit-exact 16-bit payload copy.
+std::pair<mlx::core::array, mlx::core::array> write_kv_pair_rows(
+    const mlx::core::array& keys,
+    const mlx::core::array& values,
+    const mlx::core::array& new_k,
+    const mlx::core::array& new_v,
+    const mlx::core::array& offset);
+
+// Single-launch in-place 3D [B, S, D] row writer at dynamic scalar offset (axis=1)
+// for QSA raw_keys and pooled banks. Replaces mx.slice_update (2 Metal launches)
+// with 1 Metal launch, donating bank in-place when sole-owned. Class-A bit-exact.
+mlx::core::array write_rows_3d(
+    const mlx::core::array& bank, const mlx::core::array& rows, const mlx::core::array& offset);
+
 // In-place zero-undo commit of a K/V pair into either a sliding window ring
 // (is_ring=true, base_idx=newest) or a global KV bank (is_ring=false, base_idx=start).
 // Writes ONLY rows i < min(kept, max_keep, new_k.shape(2)), donating keys/values in place

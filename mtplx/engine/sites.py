@@ -105,6 +105,7 @@ def module_weights(module: Any) -> list:
                 "_mtplx_smode_q4_down_pack",
                 "_v3_pack",
                 "_mtplx_hc_mixer_row",
+                "_dual_tier_pinned_pack",
                 "_inv_freq",
                 "_mrope_axes",
             ):
@@ -183,6 +184,16 @@ def persistent_operands() -> list:
             if hasattr(val, "nbytes") and id(val) not in seen:
                 seen.add(id(val))
                 arrays.append(val)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from ..kernels import trit5_gather_qmm as _t5
+
+        if _t5._trit5_half4_lut.cache_info().currsize > 0:
+            lut_val = _t5._trit5_half4_lut()
+            if hasattr(lut_val, "nbytes") and id(lut_val) not in seen:
+                seen.add(id(lut_val))
+                arrays.append(lut_val)
     except Exception:  # noqa: BLE001
         pass
     return arrays

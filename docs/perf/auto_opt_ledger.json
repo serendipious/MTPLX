@@ -1,0 +1,812 @@
+{
+  "version": 1,
+  "updated_utc": "2026-12-18T13:09:55Z",
+  "baseline": {
+    "trial_id": "base_1797599075",
+    "timestamp_utc": "2026-12-18T13:04:35Z",
+    "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+    "chip": "Apple M4 Max",
+    "kind": "baseline",
+    "name": "baseline",
+    "config": {
+      "model_path": "/Users/ark/.mtplx/models/Youssofal--Qwen4-35B-A3B-MTPLX-Optimized-Speed"
+    },
+    "metrics": {
+      "pytest_ok": true,
+      "pytest_summary": "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+      "attach_url": "http://127.0.0.1:18799",
+      "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "gen_t0_tps": 103.0,
+      "gen_t0_sha": "a0f129a2993bbbd4",
+      "gen_t0_acc": "165/281",
+      "gen_t1_tps": 141.07,
+      "gen_t1_acc": "154/309",
+      "edit_1_tps": 136.07,
+      "edit_2_tps": 323.84,
+      "edit_2_sha": "b3ea4d76cba73b08",
+      "edit_2_wall_s": 0.876,
+      "edit_t1_tps": 210.5,
+      "native_round_pct": 89.4928,
+      "decline_counters": {
+        "key_new": 10,
+        "recording": 18,
+        "verifying": 9,
+        "warming": 9
+      },
+      "signature_unstable_refusals": 0,
+      "state_shared_refusals": 0,
+      "ir_programs_profiled": 9
+    },
+    "score": 172.81,
+    "accepted": true,
+    "verdict_reason": "baseline_recorded",
+    "patch_summary": ""
+  },
+  "best": {
+    "trial_id": "knob_1797599326",
+    "timestamp_utc": "2026-12-18T13:08:46Z",
+    "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+    "chip": "Apple M4 Max",
+    "kind": "knob",
+    "name": "knob_spin_lead_1000",
+    "config": {
+      "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm",
+      "MTPLX_SPIN_LEAD_US": "1000"
+    },
+    "metrics": {
+      "attach_url": "http://127.0.0.1:18799",
+      "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "gen_t0_tps": 151.08,
+      "gen_t0_sha": "a0f129a2993bbbd4",
+      "gen_t0_acc": "165/281",
+      "gen_t1_tps": 147.87,
+      "gen_t1_acc": "154/309",
+      "edit_1_tps": 243.52,
+      "edit_2_tps": 329.23,
+      "edit_2_sha": "b3ea4d76cba73b08",
+      "edit_2_wall_s": 0.861,
+      "edit_t1_tps": 238.27,
+      "native_round_pct": 89.4928,
+      "decline_counters": {
+        "key_new": 10,
+        "recording": 18,
+        "verifying": 9,
+        "warming": 9
+      },
+      "signature_unstable_refusals": 0,
+      "state_shared_refusals": 0
+    },
+    "score": 198.986,
+    "accepted": true,
+    "verdict_reason": "pareto_win: 198.99 vs 197.42 (+0.79%)",
+    "patch_summary": ""
+  },
+  "trials": [
+    {
+      "trial_id": "base_1797599075",
+      "timestamp_utc": "2026-12-18T13:04:35Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "baseline",
+      "name": "baseline",
+      "config": {
+        "model_path": "/Users/ark/.mtplx/models/Youssofal--Qwen4-35B-A3B-MTPLX-Optimized-Speed"
+      },
+      "metrics": {
+        "pytest_ok": true,
+        "pytest_summary": "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 103.0,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 141.07,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 136.07,
+        "edit_2_tps": 323.84,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.876,
+        "edit_t1_tps": 210.5,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0,
+        "ir_programs_profiled": 9
+      },
+      "score": 172.81,
+      "accepted": true,
+      "verdict_reason": "baseline_recorded",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599098",
+      "timestamp_utc": "2026-12-18T13:04:58Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_residual_norm",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 151.07,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.29,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.12,
+        "edit_2_tps": 322.4,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.88,
+        "edit_t1_tps": 237.91,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.417,
+      "accepted": true,
+      "verdict_reason": "pareto_win: 197.42 vs 172.81 (+14.24%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599121",
+      "timestamp_utc": "2026-12-18T13:05:21Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_recurrent_rows",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+recurrent_rows"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.02,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 149.3,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.21,
+        "edit_2_tps": 324.3,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.875,
+        "edit_t1_tps": 237.38,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.8,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.80 vs 197.42 (+0.19%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599144",
+      "timestamp_utc": "2026-12-18T13:05:44Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_verify_qk_rotary",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+verify_qk_rotary"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.69,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 146.04,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.84,
+        "edit_2_tps": 329.43,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.864,
+        "edit_t1_tps": 237.91,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 198.359,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 198.36 vs 197.42 (+0.48%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599167",
+      "timestamp_utc": "2026-12-18T13:06:07Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_verify_attn_proj",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+verify_attention_projections"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 149.25,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.34,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 242.51,
+        "edit_2_tps": 322.1,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.882,
+        "edit_t1_tps": 241.73,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.214,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.21 vs 197.42 (-0.10%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599189",
+      "timestamp_utc": "2026-12-18T13:06:29Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_verify_wide_attn",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+verify_wide_attention"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.14,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 148.5,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.12,
+        "edit_2_tps": 321.84,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.881,
+        "edit_t1_tps": 238.21,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.28,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.28 vs 197.42 (-0.07%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599212",
+      "timestamp_utc": "2026-12-18T13:06:52Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_verify_head_offsets",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+verify_head_offsets"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 151.01,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.95,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.22,
+        "edit_2_tps": 324.49,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.875,
+        "edit_t1_tps": 240.12,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 198.308,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 198.31 vs 197.42 (+0.45%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599235",
+      "timestamp_utc": "2026-12-18T13:07:15Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_verify_tok_embed",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+verify_token_embedding"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.08,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 149.12,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.47,
+        "edit_2_tps": 324.16,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.88,
+        "edit_t1_tps": 239.02,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.997,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 198.00 vs 197.42 (+0.29%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599258",
+      "timestamp_utc": "2026-12-18T13:07:38Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_topk_select",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+topk_select"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.15,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.77,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.16,
+        "edit_2_tps": 328.92,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.863,
+        "edit_t1_tps": 238.74,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 198.597,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 198.60 vs 197.42 (+0.60%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599280",
+      "timestamp_utc": "2026-12-18T13:08:00Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_draft_input_norms",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+draft_input_norms"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 149.93,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 148.61,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 242.66,
+        "edit_2_tps": 324.66,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.873,
+        "edit_t1_tps": 238.15,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.779,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.78 vs 197.42 (+0.18%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "launch_cut_1797599304",
+      "timestamp_utc": "2026-12-18T13:08:24Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "launch_cut",
+      "name": "cut_gdn_deferred_verify",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm,+gdn_deferred_verify"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 149.11,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 150.01,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 242.69,
+        "edit_2_tps": 323.09,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.879,
+        "edit_t1_tps": 237.94,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.456,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.46 vs 197.42 (+0.02%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "knob_1797599326",
+      "timestamp_utc": "2026-12-18T13:08:46Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "knob",
+      "name": "knob_spin_lead_1000",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm",
+        "MTPLX_SPIN_LEAD_US": "1000"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 151.08,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.87,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.52,
+        "edit_2_tps": 329.23,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.861,
+        "edit_t1_tps": 238.27,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 198.986,
+      "accepted": true,
+      "verdict_reason": "pareto_win: 198.99 vs 197.42 (+0.79%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "knob_1797599349",
+      "timestamp_utc": "2026-12-18T13:09:09Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "knob",
+      "name": "knob_spin_lead_200",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm",
+        "MTPLX_SPIN_LEAD_US": "200"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 147.61,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 144.67,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 243.35,
+        "edit_2_tps": 321.1,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.884,
+        "edit_t1_tps": 238.04,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 195.138,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 195.14 vs 198.99 (-1.93%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "knob_1797599372",
+      "timestamp_utc": "2026-12-18T13:09:32Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "knob",
+      "name": "knob_barriers_recorded",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm",
+        "MTPLX_SPIN_LEAD_US": "1000",
+        "MTPLX_NATIVE_ENGINE_BARRIERS": "recorded"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 150.69,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 148.05,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 244.06,
+        "edit_2_tps": 322.64,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.877,
+        "edit_t1_tps": 240.44,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 197.883,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 197.88 vs 198.99 (-0.55%)",
+      "patch_summary": ""
+    },
+    {
+      "trial_id": "knob_1797599395",
+      "timestamp_utc": "2026-12-18T13:09:55Z",
+      "model_id": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+      "chip": "Apple M4 Max",
+      "kind": "knob",
+      "name": "knob_barriers_named",
+      "config": {
+        "MTPLX_QWEN4_LAUNCH_CUTS": "a,+residual_norm",
+        "MTPLX_SPIN_LEAD_US": "1000",
+        "MTPLX_NATIVE_ENGINE_BARRIERS": "named"
+      },
+      "metrics": {
+        "attach_url": "http://127.0.0.1:18799",
+        "served_model": "youssofal-qwen4-35b-a3b-mtplx-optimized-speed",
+        "gen_t0_tps": 148.46,
+        "gen_t0_sha": "a0f129a2993bbbd4",
+        "gen_t0_acc": "165/281",
+        "gen_t1_tps": 147.06,
+        "gen_t1_acc": "154/309",
+        "edit_1_tps": 242.84,
+        "edit_2_tps": 323.11,
+        "edit_2_sha": "b3ea4d76cba73b08",
+        "edit_2_wall_s": 0.878,
+        "edit_t1_tps": 241.04,
+        "native_round_pct": 89.4928,
+        "decline_counters": {
+          "key_new": 10,
+          "recording": 18,
+          "verifying": 9,
+          "warming": 9
+        },
+        "signature_unstable_refusals": 0,
+        "state_shared_refusals": 0
+      },
+      "score": 196.927,
+      "accepted": false,
+      "verdict_reason": "gate5_below_threshold: 196.93 vs 198.99 (-1.03%)",
+      "patch_summary": ""
+    }
+  ],
+  "falsifications": [
+    {
+      "id": "seed_persistent_moe_m27",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Enable macOS 27 persistent MoE kernel (moe_persistent_m27.py)",
+      "reason": "Hardware rejected on applegpu_g16s (Apple9): SIMDGroupParallelForwardProgress requires Apple11/M6.",
+      "category": "kernel"
+    },
+    {
+      "id": "seed_cauchy_schwarz_lm_head",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Exact Cauchy-Schwarz branch-and-bound pruning on 248K x 2048 lm_head",
+      "reason": "Curse of dimensionality at H=2048: 99.95% rows survive at 2-bit (1.02 ms screen vs 1.22 ms exact 8-bit).",
+      "category": "algorithm"
+    },
+    {
+      "id": "seed_ple_gpu_on_64gb",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Pin 11.92 GiB n-gram table in GPU RAM (MTPLX_PLE_GPU=1) on 64 GB Mac",
+      "reason": "Burns +11.92 GiB RAM for only +1.8 tok/s on novel gen and regresses code edits (324 -> 210 tok/s) by bypassing _PromptCopy.",
+      "category": "knob"
+    },
+    {
+      "id": "seed_m16_copy_non_nax",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Raise default copy escalation width to M=16 on non-NAX M1-M4",
+      "reason": "MoE expert-union explosion (~69 vs ~55 unique experts/layer) makes M=16 slower than M=12 (286.3 vs 325-334 tok/s).",
+      "category": "knob"
+    },
+    {
+      "id": "seed_span6_repo_corpus",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Enable 6-token short-span matching across 4M-token RepoSuffixIndex",
+      "reason": "Generic 6-token Python idioms match unrelated repo files and drop novel gen (165.5 -> 133.9 tok/s); keep span=10 on repo.",
+      "category": "algorithm"
+    },
+    {
+      "id": "seed_vqmm_crossrow_mlx0322",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Wire unused vqmm_crossrow.py 2-row affine4_g64 kernel on M4 Max + MLX 0.32.2",
+      "reason": "Stock MLX 0.32.2 quantized_matmul beats vqmm_crossrow on 27/30 real Qwen4 35B (K,N,M) shapes (0.62x-0.98x).",
+      "category": "kernel"
+    },
+    {
+      "id": "seed_adaptive_width_m4_default",
+      "chip": "Apple M4 Max",
+      "hypothesis": "Enable MTPLX_BLOCK_DRAFT_ADAPTIVE_WIDTH=1 by default on non-NAX M4 Max",
+      "reason": "Even after fixing signature_unstable to 0 refusals, adaptive (4,6,8) trails static M=4 (117-125 vs 165.5 tok/s) due to deferred-GDN flushes and M=6/8 expert-union bandwidth.",
+      "category": "knob"
+    },
+    {
+      "id": "trial_launch_cut_1797599121",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_recurrent_rows ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+recurrent_rows\"})",
+      "reason": "gate5_below_threshold: 197.80 vs 197.42 (+0.19%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:05:21Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599144",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_verify_qk_rotary ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+verify_qk_rotary\"})",
+      "reason": "gate5_below_threshold: 198.36 vs 197.42 (+0.48%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:05:44Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599167",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_verify_attn_proj ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+verify_attention_projections\"})",
+      "reason": "gate5_below_threshold: 197.21 vs 197.42 (-0.10%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:06:07Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599189",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_verify_wide_attn ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+verify_wide_attention\"})",
+      "reason": "gate5_below_threshold: 197.28 vs 197.42 (-0.07%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:06:29Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599212",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_verify_head_offsets ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+verify_head_offsets\"})",
+      "reason": "gate5_below_threshold: 198.31 vs 197.42 (+0.45%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:06:52Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599235",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_verify_tok_embed ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+verify_token_embedding\"})",
+      "reason": "gate5_below_threshold: 198.00 vs 197.42 (+0.29%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:07:15Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599258",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_topk_select ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+topk_select\"})",
+      "reason": "gate5_below_threshold: 198.60 vs 197.42 (+0.60%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:07:38Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599280",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_draft_input_norms ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+draft_input_norms\"})",
+      "reason": "gate5_below_threshold: 197.78 vs 197.42 (+0.18%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:08:00Z"
+    },
+    {
+      "id": "trial_launch_cut_1797599304",
+      "chip": "Apple M4 Max",
+      "hypothesis": "launch_cut: cut_gdn_deferred_verify ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm,+gdn_deferred_verify\"})",
+      "reason": "gate5_below_threshold: 197.46 vs 197.42 (+0.02%)",
+      "category": "launch_cut",
+      "timestamp_utc": "2026-12-18T13:08:24Z"
+    },
+    {
+      "id": "trial_knob_1797599349",
+      "chip": "Apple M4 Max",
+      "hypothesis": "knob: knob_spin_lead_200 ({\"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm\", \"MTPLX_SPIN_LEAD_US\": \"200\"})",
+      "reason": "gate5_below_threshold: 195.14 vs 198.99 (-1.93%)",
+      "category": "knob",
+      "timestamp_utc": "2026-12-18T13:09:09Z"
+    },
+    {
+      "id": "trial_knob_1797599372",
+      "chip": "Apple M4 Max",
+      "hypothesis": "knob: knob_barriers_recorded ({\"MTPLX_NATIVE_ENGINE_BARRIERS\": \"recorded\", \"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm\", \"MTPLX_SPIN_LEAD_US\": \"1000\"})",
+      "reason": "gate5_below_threshold: 197.88 vs 198.99 (-0.55%)",
+      "category": "knob",
+      "timestamp_utc": "2026-12-18T13:09:32Z"
+    },
+    {
+      "id": "trial_knob_1797599395",
+      "chip": "Apple M4 Max",
+      "hypothesis": "knob: knob_barriers_named ({\"MTPLX_NATIVE_ENGINE_BARRIERS\": \"named\", \"MTPLX_QWEN4_LAUNCH_CUTS\": \"a,+residual_norm\", \"MTPLX_SPIN_LEAD_US\": \"1000\"})",
+      "reason": "gate5_below_threshold: 196.93 vs 198.99 (-1.03%)",
+      "category": "knob",
+      "timestamp_utc": "2026-12-18T13:09:55Z"
+    }
+  ]
+}

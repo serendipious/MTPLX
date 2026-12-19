@@ -7752,11 +7752,18 @@ class _PromptCopy:
     support: int
     shadow: bool
     allow_wide: bool
+    allow_wide_12: bool = False
+    allow_wide_16: bool = False
+    repo_index: Any = None
     index: Any = None
     continue_at: int = -1
+    last_copy_width: int = 0
     promotions: int = 0
+    promotions_12: int = 0
+    promotions_16: int = 0
     probes: int = 0
     hits: int = 0
+    repo_hits: int = 0
     rounds: int = 0
     drafted: int = 0
     accepted: int = 0
@@ -7764,27 +7771,72 @@ class _PromptCopy:
     native_verify: int = 0
     compiled_observe: int = 0
 
+    def _probe_source(self, source, tokens, width, remaining, is_repo=False):
+        block = None
+        if self.continue_at == len(tokens):
+            if self.allow_wide_16 and self.last_copy_width >= 12 and remaining >= 16:
+                block = (
+                    source.block(tokens, 16, self.limit, self.support, False)
+                    if is_repo
+                    else source.block(tokens, 16, self.limit, self.support)
+                )
+                self.promotions_16 += int(block is not None)
+            if block is None and self.allow_wide_12 and self.last_copy_width >= 8 and remaining >= 12:
+                block = (
+                    source.block(tokens, 12, self.limit, self.support, False)
+                    if is_repo
+                    else source.block(tokens, 12, self.limit, self.support)
+                )
+                self.promotions_12 += int(block is not None)
+            if block is None and self.allow_wide and width < 8 and remaining >= 8:
+                block = (
+                    source.block(tokens, 8, self.limit, self.support, False)
+                    if is_repo
+                    else source.block(tokens, 8, self.limit, self.support)
+                )
+                self.promotions += int(block is not None)
+        if block is None:
+            block = (
+                source.block(tokens, width, self.limit, self.support, False)
+                if is_repo
+                else source.block(tokens, width, self.limit, self.support)
+            )
+        return block
+
     def propose(self, prompt, tokens, width, remaining):
-        if len(tokens) < 10 or width not in (4, 8):
+        if width not in (4, 6, 8, 12, 16):
             return None
+        if len(tokens) < 6:
+            return None
+        self.probes += 1
+        block = None
         if self.index is None:
             self.index = self.factory(tuple(prompt))
-        self.probes += 1
-        # Widen only an uninterrupted, fully accepted run. A new ten-token
-        # match must cover all seven proposals. Keep the neural policy intact.
-        block = None
-        if width == 4 and self.allow_wide and remaining >= 8 and self.continue_at == len(tokens):
-            block = self.index.block(tokens, 8, self.limit, self.support)
-            self.promotions += int(block is not None)
-        if block is None:
-            block = self.index.block(tokens, width, self.limit, self.support)
+        block = self._probe_source(self.index, tokens, width, remaining, is_repo=False)
+        if block is None and self.repo_index is not None:
+            block = self._probe_source(self.repo_index, tokens, width, remaining, is_repo=True)
+            if block is not None:
+                self.repo_hits += 1
         self.hits += int(block is not None)
         return None if self.shadow else block
+
+    def finalize_session(self, tokens):
+        if self.repo_index is not None and hasattr(self.repo_index, "ingest_generated_tokens"):
+            try:
+                self.repo_index.ingest_generated_tokens(tokens)
+                self.repo_index.refresh_changed_files()
+            except Exception:
+                pass
 
     def record(self, width, accepted, emitted, route, token_count):
         # Do not credit a stop token, discarded suffix, correction or bonus.
         retained = min(accepted, emitted)
-        self.continue_at = token_count if retained == width - 1 else -1
+        if retained == width - 1:
+            self.continue_at = token_count
+            self.last_copy_width = int(width)
+        else:
+            self.continue_at = -1
+            self.last_copy_width = 0
         self.rounds += 1
         self.drafted += width - 1
         self.accepted += retained
@@ -7801,17 +7853,21 @@ class _PromptCopy:
             "context_copy_accepted_blocks": self.full,
             "context_copy_verify_rows": {
                 "prompt_matches": self.hits,
+                "repo_matches": self.repo_hits,
                 "shadow": int(self.shadow),
                 "width_8_promotions": self.promotions,
+                "width_12_promotions": self.promotions_12,
+                "width_16_promotions": self.promotions_16,
                 "native_verify_rounds": self.native_verify,
                 "compiled_ring_observations": self.compiled_observe,
             },
         }
 
 
-def _linear_prompt_copy(rt, adapter, support, allow_wide):
+def _linear_prompt_copy(rt, adapter, support, allow_wide, allow_wide_12=False, allow_wide_16=False):
     from ..context_copy import context_copy_batched_enabled, context_copy_enabled
     from ..generation import _default_lossless_block_drafter_family
+    from ..repo_suffix_automaton import get_workspace_index
 
     if not _default_lossless_block_drafter_family(rt):
         return None, "model"
@@ -7827,7 +7883,140 @@ def _linear_prompt_copy(rt, adapter, support, allow_wide):
         logging.getLogger(__name__).warning("Qwen4 copy lookup unavailable in the loaded native build")
         return None, "native_index_unavailable"
     shadow = os.getenv("MTPLX_CONTEXT_COPY_BATCHED", "").lower() == "shadow"
-    return _PromptCopy(factory, limit, support, shadow, allow_wide), None
+    repo_index = get_workspace_index(getattr(rt, "tokenizer", None))
+    return _PromptCopy(factory, limit, support, shadow, allow_wide, allow_wide_12, allow_wide_16, repo_index), None
+
+
+_DECODE_GDN_CHECKPOINT_INTERVAL_ENV = "MTPLX_DECODE_GDN_CHECKPOINT_INTERVAL"
+_DEFAULT_DECODE_GDN_CHECKPOINT_INTERVAL = 512
+
+
+def _decode_gdn_checkpoint_interval() -> int:
+    """Token stride between decode-time GDN recurrent checkpoints (0 disables)."""
+    raw = os.environ.get(_DECODE_GDN_CHECKPOINT_INTERVAL_ENV)
+    if raw is None or not str(raw).strip():
+        return _DEFAULT_DECODE_GDN_CHECKPOINT_INTERVAL
+    text = str(raw).strip().lower()
+    if text in {"0", "false", "off", "no"}:
+        return 0
+    try:
+        return max(0, int(text))
+    except ValueError:
+        return _DEFAULT_DECODE_GDN_CHECKPOINT_INTERVAL
+
+
+def _resolve_think_end_token_id(tokenizer: Any) -> int | None:
+    """Resolve a single-token ``</think>`` boundary ID if the tokenizer defines one."""
+    if tokenizer is None:
+        return None
+    encode = getattr(tokenizer, "encode", None)
+    if not callable(encode):
+        return None
+    try:
+        ids = encode("</think>", add_special_tokens=False)
+        if isinstance(ids, (list, tuple)) and len(ids) == 1:
+            tok_id = int(ids[0])
+            return tok_id if tok_id >= 0 else None
+    except Exception:
+        pass
+    return None
+
+
+@dataclass
+class _DecodeGdnCheckpointer:
+    """Periodic + ``</think>`` decode-time GDN recurrent-state checkpointer.
+
+    Captures exact recurrent GDN/conv/PLE snapshots during long decode turns so
+    multi-turn coding-agent loops whose next turn diverges mid-reply (e.g.
+    thinking stripped or edited) resume within <=512 tokens instead of rewinding
+    all the way back to the previous prefill chunk edge.
+    """
+
+    interval: int
+    think_end_tok_id: int | None
+    last_captured_pos: int
+    prev_committed_gen: int = 0
+    think_end_captured: bool = False
+    positions: list[int] = field(default_factory=list)
+    capture_s: float = 0.0
+
+    def should_capture(self, cur_pos: int, tokens: Sequence[int], prompt_len: int) -> bool:
+        if self.interval <= 0 or cur_pos <= self.last_captured_pos:
+            return False
+        cur_gen = max(0, int(cur_pos) - int(prompt_len))
+        hit_think_end = False
+        if (
+            self.think_end_tok_id is not None
+            and not self.think_end_captured
+            and cur_gen > self.prev_committed_gen
+        ):
+            hi = min(cur_gen, len(tokens))
+            lo = min(self.prev_committed_gen, hi)
+            for idx in range(lo, hi):
+                if int(tokens[idx]) == self.think_end_tok_id:
+                    hit_think_end = True
+                    break
+        self.prev_committed_gen = cur_gen
+        if hit_think_end:
+            self.think_end_captured = True
+            return True
+        return (int(cur_pos) - self.last_captured_pos) >= self.interval
+
+    def capture(self, adapter: Any, sink: Any) -> bool:
+        if sink is None:
+            return False
+        t0 = time.perf_counter()
+        try:
+            flush_fn = getattr(adapter, "flush_deferred_gdn", None)
+            if callable(flush_fn):
+                flush_fn()
+            cur_pos = int(adapter.length)
+            if cur_pos <= self.last_captured_pos:
+                return False
+            admits_fn = getattr(sink, "admits", None)
+            if callable(admits_fn) and not admits_fn(cur_pos):
+                return False
+            from ..cache_state import snapshot_untrimmable_cache
+            from .. import generation as _gen_mod
+
+            snap = snapshot_untrimmable_cache(adapter.cache)
+            leaves: list[mx.array] = []
+
+            def _collect(node: Any) -> None:
+                if isinstance(node, mx.array):
+                    leaves.append(node)
+                elif isinstance(node, (list, tuple)):
+                    for item in node:
+                        _collect(item)
+                elif isinstance(node, dict):
+                    for item in node.values():
+                        _collect(item)
+
+            _collect(getattr(snap, "states", None))
+            if leaves:
+                # Materialize cloned leaves immediately so lazy views never pin
+                # live Metal buffers and cause state_shared refusals next round.
+                mx.eval(*leaves)
+            sink.append((cur_pos, snap, None))
+            retain_fn = getattr(_gen_mod, "_retain_boundary_sink", None)
+            if callable(retain_fn):
+                retain_fn(sink)
+            self.last_captured_pos = cur_pos
+            self.positions.append(cur_pos)
+            self.capture_s += time.perf_counter() - t0
+            return True
+        except Exception:
+            return False
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self.interval > 0),
+            "interval": int(self.interval),
+            "captured": len(self.positions),
+            "positions": list(self.positions),
+            "think_end_captured": bool(self.think_end_captured),
+            "capture_ms": round(self.capture_s * 1000.0, 3),
+        }
 
 
 def generate_block_draft(
@@ -8407,6 +8596,24 @@ def generate_block_draft(
     bonus_tokens = 0
     correction_tokens = 0
     pacing_delay_fn = _resolve_pacing_delay_fn()
+    decode_gdn_ckpt: _DecodeGdnCheckpointer | None = None
+    _decode_ckpt_interval = _decode_gdn_checkpoint_interval()
+    if (
+        gdn_boundary_sink is not None
+        and _decode_ckpt_interval > 0
+        and isinstance(adapter, BlockDraftTargetAdapter)
+    ):
+        try:
+            from .. import generation as _gen_mod_ckpt
+
+            if _gen_mod_ckpt._cache_has_recurrent_entries(adapter.cache):
+                decode_gdn_ckpt = _DecodeGdnCheckpointer(
+                    interval=_decode_ckpt_interval,
+                    think_end_tok_id=_resolve_think_end_token_id(getattr(rt, "tokenizer", None)),
+                    last_captured_pos=int(adapter.length),
+                )
+        except Exception:
+            decode_gdn_ckpt = None
     decode_started = time.perf_counter()
 
     candidates_arg = (
@@ -9277,6 +9484,12 @@ def generate_block_draft(
                     commit_keep = added if (0 < added < keep) else keep
                     t2 = time.perf_counter()
                     adapter.commit(commit_keep, committed_tokens=len(tokens))
+                    if (
+                        decode_gdn_ckpt is not None
+                        and has_next_round
+                        and decode_gdn_ckpt.should_capture(int(adapter.length), tokens, len(prompt_ids))
+                    ):
+                        decode_gdn_ckpt.capture(adapter, gdn_boundary_sink)
                     last_taps_3d = new_taps
                     last_pos = position
                     last_committed_keep = commit_keep
@@ -9392,8 +9605,28 @@ def generate_block_draft(
                     and adapter._can_compile_verify
                     and exactness != "smode_extreme"
                 ):
+                    # Allow 4 -> 8 -> 12 escalation on M1-M4 (empirically optimal: 324.1 tok/s
+                    # vs 286.3 at M=16 due to MoE expert-union bandwidth on non-NAX), and
+                    # 4 -> 8 -> 12 -> 16 on M5+ NAX (or via MTPLX_COPY_MAX_WIDTH=16).
+                    allow_copy_wide = (8 in early_depth_candidates) or (
+                        int(spec.block_size) >= 8 and adapter.is_widened
+                    )
+                    allow_copy_wide_12 = bool(allow_copy_wide and adapter.is_widened)
+                    _copy_max_env = (os.environ.get("MTPLX_COPY_MAX_WIDTH") or "").strip()
+                    allow_copy_wide_16 = bool(
+                        allow_copy_wide_12
+                        and (
+                            (_copy_max_env.isdigit() and int(_copy_max_env) >= 16)
+                            or (not _copy_max_env and _nax_detect.nax_available())
+                        )
+                    )
                     prompt_copy, copy_disabled = _linear_prompt_copy(
-                        rt, adapter, int(resolved_cand_width or 0), 8 in early_depth_candidates
+                        rt,
+                        adapter,
+                        int(resolved_cand_width or 0),
+                        allow_copy_wide,
+                        allow_wide_12=allow_copy_wide_12,
+                        allow_wide_16=allow_copy_wide_16,
                     )
                 if can_gpu_chain_propose and not draft_sampler.greedy:
                     _nf_nuc = 1.0 if (spec.head is not ProposalHead.PAIRWISE) else 0.0
@@ -10144,6 +10377,18 @@ def generate_block_draft(
                             dt_com = time.perf_counter() - t2
                             commit_s += dt_com
                             progress_heartbeat.tick()
+                        if decode_gdn_ckpt is not None and need_next_round:
+                            _ckpt_pos = (
+                                int(pending_next_length)
+                                if pending_commit_fn is not None
+                                else int(adapter.length)
+                            )
+                            if decode_gdn_ckpt.should_capture(_ckpt_pos, tokens, len(prompt_ids)):
+                                if pending_commit_fn is not None:
+                                    _run_commit = pending_commit_fn
+                                    pending_commit_fn = None
+                                    _run_commit()
+                                decode_gdn_ckpt.capture(adapter, gdn_boundary_sink)
                         if token_callback is not None and emitted_chunk:
                             if defer_post:
                                 pending_post = lambda _c=emitted_chunk: token_callback(_c)
@@ -10446,7 +10691,14 @@ def generate_block_draft(
                 t_last_mask=tree_last_retained_mask_u32,
             ),
             "deferred_gdn_rounds": int(adapter.deferred_gdn_rounds),
-            "prompt_copy": prompt_copy.stats() if prompt_copy is not None else {
+            "decode_gdn_checkpoints": (
+                decode_gdn_ckpt.summary()
+                if decode_gdn_ckpt is not None
+                else {"enabled": False, "captured": 0, "positions": []}
+            ),
+            "prompt_copy": (prompt_copy.finalize_session(tokens) or prompt_copy.stats())
+            if prompt_copy is not None
+            else {
                 "context_copy_disabled_reason": copy_disabled,
             },
             "fused_round_rounds": int(adapter.fused_round_rounds),

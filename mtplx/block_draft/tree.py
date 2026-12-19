@@ -853,11 +853,19 @@ def build_topk_branch_tree(
     )
 
 
+def _to_numpy_f64(value: mx.array | np.ndarray | Any) -> np.ndarray:
+    """Convert an MLX or NumPy array to float64 safely, handling bfloat16."""
+
+    if isinstance(value, mx.array) and value.dtype == mx.bfloat16:
+        return np.asarray(value.astype(mx.float32), dtype=np.float64)
+    return np.asarray(value, dtype=np.float64)
+
+
 def _normalize_target_logits_2d(
     target_logits: mx.array | np.ndarray,
     expected_nodes: int,
 ) -> np.ndarray:
-    arr = np.asarray(target_logits, dtype=np.float64)
+    arr = _to_numpy_f64(target_logits)
     if arr.ndim == 3 and arr.shape[0] == 1:
         arr = arr[0]
     if arr.ndim != 2:
@@ -885,16 +893,54 @@ def verify_tree_greedy(
       (replacement on miss, or bonus token after leaf accept).
     """
 
+    if isinstance(target_logits, mx.array):
+        logits_mx = target_logits
+        if logits_mx.ndim == 3 and logits_mx.shape[0] == 1:
+            logits_mx = logits_mx[0]
+        if logits_mx.ndim != 2:
+            raise ValueError(
+                f"target_logits must have shape [N, V] or [1, N, V], got {tuple(logits_mx.shape)}"
+            )
+        if logits_mx.shape[0] < tree.size:
+            raise ValueError(
+                f"target_logits has {logits_mx.shape[0]} rows, need at least {tree.size}"
+            )
+        logits_mx = logits_mx[: tree.size]
+        # Compute exact argmax and finiteness on GPU: transfers ~40 B instead of
+        # [N, 248320] float64 (~16 MB) to host every speculative round.
+        best_mx = mx.argmax(logits_mx, axis=-1)
+        finite_mx = mx.all(mx.isfinite(logits_mx), axis=-1)
+        mx.eval(best_mx, finite_mx)
+        best_list = best_mx.tolist()
+        finite_list = finite_mx.tolist()
+        accepted_tokens: list[int] = []
+        accepted_nodes: list[int] = [0]
+        cur = 0
+        while True:
+            if not finite_list[cur]:
+                raise NonFiniteLogitsError(f"non-finite target logits at tree node {cur}")
+            best_tok = int(best_list[cur])
+            matched_child: int | None = None
+            for child in tree.children_of[cur]:
+                if tree.token_ids[child] == best_tok:
+                    matched_child = child
+                    break
+            if matched_child is None:
+                return accepted_tokens, accepted_nodes, best_tok
+            accepted_tokens.append(best_tok)
+            accepted_nodes.append(matched_child)
+            cur = matched_child
+
     logits_np = _normalize_target_logits_2d(target_logits, tree.size)
-    accepted_tokens: list[int] = []
-    accepted_nodes: list[int] = [0]
+    accepted_tokens = []
+    accepted_nodes = [0]
     cur = 0
     while True:
         row = logits_np[cur]
         if not np.all(np.isfinite(row)):
             raise NonFiniteLogitsError(f"non-finite target logits at tree node {cur}")
         best_tok = int(np.argmax(row))
-        matched_child: int | None = None
+        matched_child = None
         for child in tree.children_of[cur]:
             if tree.token_ids[child] == best_tok:
                 matched_child = child
@@ -924,25 +970,25 @@ def _extract_parent_draft_law(
         entry = draft_probs[parent]
         if isinstance(entry, tuple) and len(entry) == 2:
             ids = np.asarray(entry[0], dtype=np.int64).reshape(-1)
-            probs = np.asarray(entry[1], dtype=np.float64).reshape(-1)
+            probs = _to_numpy_f64(entry[1]).reshape(-1)
             q = np.zeros(vocab_size, dtype=np.float64)
             valid = (ids >= 0) & (ids < vocab_size) & np.isfinite(probs) & (probs > 0.0)
             np.add.at(q, ids[valid], probs[valid])
         elif hasattr(entry, "token_ids") and hasattr(entry, "probs"):
             ids = np.asarray(entry.token_ids, dtype=np.int64).reshape(-1)
-            probs = np.asarray(entry.probs, dtype=np.float64).reshape(-1)
+            probs = _to_numpy_f64(entry.probs).reshape(-1)
             q = np.zeros(vocab_size, dtype=np.float64)
             valid = (ids >= 0) & (ids < vocab_size) & np.isfinite(probs) & (probs > 0.0)
             np.add.at(q, ids[valid], probs[valid])
         else:
-            raw = np.asarray(entry, dtype=np.float64).reshape(-1)
+            raw = _to_numpy_f64(entry).reshape(-1)
             if raw.shape[0] != vocab_size:
                 raise ValueError(
                     f"parent {parent} draft_probs length {raw.shape[0]} != vocab {vocab_size}"
                 )
             q = np.where(np.isfinite(raw) & (raw > 0.0), raw, 0.0)
     else:
-        arr = np.asarray(draft_probs, dtype=np.float64)
+        arr = _to_numpy_f64(draft_probs)
         if arr.ndim == 3 and arr.shape[0] == 1:
             arr = arr[0]
         if arr.ndim != 2 or arr.shape[1] != vocab_size:

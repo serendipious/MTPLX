@@ -12,10 +12,12 @@
 
 #include "../engine/batch_mtp.h"
 #include "../engine/batch_mtp_copy.h"
+#include "../engine/repo_suffix_index.h"
 #import "../engine/dense_replay.h"
 #import "../engine/executor.h"
 #include "../engine/history_rows.h"
 #include "../engine/ple_ssd.h"
+#include "../engine/expert_ssd.h"
 #import "../engine/v3_metal_registry.h"
 #import "../engine/v3_round_builder.h"
 
@@ -1449,6 +1451,131 @@ NB_MODULE(_engine, m) {
   nb::class_<batch_mtp::PromptIndex>(m, "BatchMtpPromptIndex")
       .def(nb::init<nb::tuple>())
       .def("block", &batch_mtp::PromptIndex::block);
+  nb::class_<repo_suffix::RepoSuffixIndex>(m, "RepoSuffixIndex")
+      .def(nb::init<size_t, size_t>(), "max_tokens"_a = 4'000'000, "table_bits"_a = 19)
+      .def("add_file_tokens", &repo_suffix::RepoSuffixIndex::add_file_tokens, "tokens"_a)
+      .def("clear", &repo_suffix::RepoSuffixIndex::clear)
+      .def("block", &repo_suffix::RepoSuffixIndex::block, "tokens"_a, "width"_a,
+           "limit"_a, "support"_a, "allow_short_span"_a = true)
+      .def("stats", &repo_suffix::RepoSuffixIndex::stats);
+  nb::class_<ExpertSsdStore>(m, "ExpertSsdStore")
+      .def(nb::init<const std::string&, uint32_t, uint32_t, bool, bool>(),
+           "blob_path"_a, "hot_slots_per_layer"_a,
+           "num_io_workers"_a = 16, "nocache"_a = true, "allocate_aos_slabs"_a = true)
+      .def_prop_ro("num_layers", &ExpertSsdStore::num_layers)
+      .def_prop_ro("num_experts", &ExpertSsdStore::num_experts)
+      .def_prop_ro("hot_slots_per_layer", &ExpertSsdStore::hot_slots_per_layer)
+      .def_prop_ro("record_bytes", &ExpertSsdStore::record_bytes)
+      .def_prop_ro("record_stride", &ExpertSsdStore::record_stride)
+      .def("has_gpu_soa_slab", &ExpertSsdStore::has_gpu_soa_slab, "layer"_a)
+      .def("attach_gpu_soa_slab", [](ExpertSsdStore& self, uint32_t layer, nb::list slice_specs) {
+        auto owners = std::make_shared<std::vector<mx::array>>();
+        std::vector<ExpertSsdStore::SoaSliceTarget> targets;
+        targets.reserve(slice_specs.size());
+        owners->reserve(slice_specs.size());
+        const size_t hot_slots = self.hot_slots_per_layer();
+        for (nb::handle item : slice_specs) {
+          nb::tuple tup = nb::cast<nb::tuple>(item);
+          if (tup.size() != 3) {
+            throw std::invalid_argument("attach_gpu_soa_slab: expected (record_offset, slice_nbytes, mx.array)");
+          }
+          const uint32_t rec_off = nb::cast<uint32_t>(tup[0]);
+          const uint32_t slice_bytes = nb::cast<uint32_t>(tup[1]);
+          const mx::array* arr = as_array(tup[2]);
+          if (arr == nullptr) {
+            throw std::invalid_argument("attach_gpu_soa_slab: third tuple element must be an mx.array");
+          }
+          if (!arr->flags().row_contiguous) {
+            throw std::invalid_argument("attach_gpu_soa_slab: target MLX slab array must be row-contiguous");
+          }
+          if (arr->nbytes() < hot_slots * size_t(slice_bytes)) {
+            throw std::invalid_argument("attach_gpu_soa_slab: target MLX slab array too small");
+          }
+          uint8_t* ptr = static_cast<uint8_t*>(
+                             mx::allocator::Buffer(const_cast<void*>(arr->buffer().ptr())).raw_ptr()) +
+                         arr->offset();
+          if (ptr == nullptr) {
+            throw std::invalid_argument("attach_gpu_soa_slab: target MLX slab array must be evaluated first");
+          }
+          owners->push_back(*arr);
+          targets.push_back(ExpertSsdStore::SoaSliceTarget{rec_off, slice_bytes, ptr});
+        }
+        self.attach_gpu_soa_slab(layer, std::move(targets), std::move(owners));
+      }, "layer"_a, "slice_specs"_a)
+      .def("slot_map", &ExpertSsdStore::slot_map, "layer"_a)
+      .def("sync_gpu_slot_map", [](ExpertSsdStore& self, uint32_t layer, nb::handle arr_obj) {
+        const mx::array* arr = as_array(arr_obj);
+        if (arr == nullptr || !arr->flags().row_contiguous) {
+          throw std::invalid_argument("sync_gpu_slot_map: expected contiguous mx.array");
+        }
+        auto smap = self.slot_map(layer);
+        const size_t nbytes = smap.size() * sizeof(int32_t);
+        if (arr->nbytes() < nbytes) {
+          throw std::invalid_argument("sync_gpu_slot_map: target mx.array too small");
+        }
+        uint8_t* ptr = static_cast<uint8_t*>(
+                           mx::allocator::Buffer(const_cast<void*>(arr->buffer().ptr())).raw_ptr()) +
+                       arr->offset();
+        if (ptr == nullptr) {
+          throw std::invalid_argument("sync_gpu_slot_map: target mx.array must be evaluated first");
+        }
+        std::memcpy(ptr, smap.data(), nbytes);
+      }, "layer"_a, "slot_map_array"_a)
+      .def("warm_hot_experts", [](ExpertSsdStore& self, uint32_t layer,
+                                  const std::vector<uint32_t>& eids) {
+        nb::gil_scoped_release rel;
+        return self.warm_hot_experts(layer, eids);
+      }, "layer"_a, "expert_ids"_a)
+      .def("ensure_experts", [](ExpertSsdStore& self, uint32_t layer,
+                                const std::vector<uint32_t>& eids,
+                                const std::vector<float>& weights,
+                                float hobbit_min_weight) {
+        ExpertEnsureResult r;
+        {
+          nb::gil_scoped_release rel;
+          r = self.ensure_experts(layer, eids, weights, hobbit_min_weight);
+        }
+        nb::dict d;
+        d["slots"] = r.slots;
+        d["hits"] = r.hits;
+        d["misses_fetched"] = r.misses_fetched;
+        d["misses_shadowed"] = r.misses_shadowed;
+        d["io_bytes"] = r.io_bytes;
+        d["io_ns"] = r.io_ns;
+        return d;
+      }, "layer"_a, "expert_ids"_a, "router_weights"_a = std::vector<float>{},
+         "hobbit_min_weight"_a = 0.0f)
+      .def("prefetch_async", [](ExpertSsdStore& self, uint32_t layer,
+                                const std::vector<uint32_t>& eids) {
+        nb::gil_scoped_release rel;
+        return self.prefetch_async(layer, eids);
+      }, "layer"_a, "expert_ids"_a)
+      .def("wait_prefetch", [](ExpertSsdStore& self, uint32_t layer) {
+        nb::gil_scoped_release rel;
+        self.wait_prefetch(layer);
+      }, "layer"_a = UINT32_MAX)
+      .def("layer_slab_view", [](ExpertSsdStore& self, uint32_t layer) {
+        uint8_t* ptr = self.layer_slab_ptr(layer);
+        size_t shape[2] = {self.hot_slots_per_layer(), self.record_bytes()};
+        return nb::ndarray<nb::numpy, uint8_t, nb::ndim<2>>(ptr, 2, shape, nb::handle());
+      }, "layer"_a, nb::rv_policy::reference_internal)
+      .def("stats", [](const ExpertSsdStore& self) {
+        auto s = self.stats();
+        nb::dict d;
+        d["num_layers"] = s.num_layers;
+        d["num_experts"] = s.num_experts;
+        d["hot_slots_per_layer"] = s.hot_slots_per_layer;
+        d["record_bytes"] = s.record_bytes;
+        d["record_stride"] = s.record_stride;
+        d["slab_bytes_total"] = s.slab_bytes_total;
+        d["total_hits"] = s.total_hits;
+        d["total_misses_fetched"] = s.total_misses_fetched;
+        d["total_misses_shadowed"] = s.total_misses_shadowed;
+        d["total_prefetch_fetches"] = s.total_prefetch_fetches;
+        d["total_io_bytes"] = s.total_io_bytes;
+        d["total_io_ns"] = s.total_io_ns;
+        return d;
+      });
   m.def("batch_mtp_copy", &batch_mtp::copy_proposals, "states"_a, "slots"_a, "depth"_a,
         "limit"_a, "shadow"_a, "mixed"_a = false);
   m.def("batch_mtp_overlay", [](std::vector<mx::array> draft, int mask, const mx::array& copy,
@@ -1465,6 +1592,22 @@ NB_MODULE(_engine, m) {
     return batch_mtp::gather(*table.table, ids, prev, mult, sizes, offsets, eos);
   });
   m.def("write_history_rows", &write_history_rows, "history"_a, "rows"_a, "offset"_a);
+  m.def(
+      "write_kv_pair_rows",
+      [](const mx::array& keys,
+         const mx::array& values,
+         const mx::array& new_k,
+         const mx::array& new_v,
+         const mx::array& offset) {
+        auto pair = write_kv_pair_rows(keys, values, new_k, new_v, offset);
+        return nb::make_tuple(nb::cast(std::move(pair.first)), nb::cast(std::move(pair.second)));
+      },
+      "keys"_a,
+      "values"_a,
+      "new_k"_a,
+      "new_v"_a,
+      "offset"_a);
+  m.def("write_rows_3d", &write_rows_3d, "bank"_a, "rows"_a, "offset"_a);
   m.def(
       "mmap_safetensors_buffer",
       [](const std::string& path, uint64_t byte_offset, uint64_t byte_len) -> nb::object {

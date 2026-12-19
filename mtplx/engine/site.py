@@ -478,6 +478,31 @@ def _bound_free_strides(ir: ProgramIR, bound_buffers: set[int]) -> set[int]:
     return free
 
 
+def _dynamic_offset_target_buffers(ir: ProgramIR, position: int, launch: Any) -> set[int]:
+    """Return buffers bound by the launch(es) consuming a ``compute_dynamic_offset*`` output.
+
+    ``compute_dynamic_offset_*`` carries the target tensor's stride table in its
+    inline arguments (including any unused extent-1 stride) while binding only
+    the scalar index input and scalar offset output. Resolving the immediate
+    consumer launch (e.g. ``gg*_dynamic_copy*``) ties allowed extent-1 strides
+    strictly to that exact target tensor without opening unbound buffers.
+    """
+
+    written = {bid for _s, bid, _o, acc in launch.accesses() if acc == "w"}
+    if not written:
+        return set()
+    target_buffers: set[int] = set()
+    for later in ir.steps[position + 1 :]:
+        reads = {bid for _s, bid, _o, acc in later.accesses() if acc == "r"}
+        if reads & written:
+            target_buffers.update(bid for _s, bid, _o, _acc in later.accesses())
+        writes = {bid for _s, bid, _o, acc in later.accesses() if acc == "w"}
+        written -= writes
+        if not written:
+            break
+    return target_buffers
+
+
 def _free_strides(ir: ProgramIR) -> set[int]:
     """Stride values that address nothing: those of extent-1 dimensions."""
 
@@ -987,7 +1012,7 @@ def _normalize_free_stride_pair(first: ProgramIR, second: ProgramIR) -> tuple[Pr
     changed = False
     new_steps_a = []
     new_steps_b = []
-    for step_a, step_b in zip(first.steps, second.steps):
+    for pos, (step_a, step_b) in enumerate(zip(first.steps, second.steps)):
         if step_a.kernel_name != step_b.kernel_name:
             new_steps_a.append(step_a)
             new_steps_b.append(step_b)
@@ -1008,6 +1033,13 @@ def _normalize_free_stride_pair(first: ProgramIR, second: ProgramIR) -> tuple[Pr
                 if pair_key in scalar_by_buf:
                     step_scalars.update(scalar_by_buf[pair_key])
                     step_arrays.extend(arrays_by_buf.get(pair_key, ()))
+        if step_a.kernel_name.startswith("compute_dynamic_offset"):
+            tgt_a = _dynamic_offset_target_buffers(first, pos, step_a)
+            tgt_b = _dynamic_offset_target_buffers(second, pos, step_b)
+            for (id_a, id_b), sc in scalar_by_buf.items():
+                if id_a in tgt_a and id_b in tgt_b:
+                    step_scalars.update(sc)
+                    step_arrays.extend(arrays_by_buf.get((id_a, id_b), ()))
         if not step_scalars:
             new_steps_a.append(step_a)
             new_steps_b.append(step_b)
@@ -1638,6 +1670,11 @@ def compare_structure(
                 if a.kernel_name.startswith("arange"):
                     free_a: set[int] = set()
                     free_b: set[int] = set()
+                elif a.kernel_name.startswith("compute_dynamic_offset"):
+                    bound_a = {bid for _s, bid, _o, _acc in a.accesses()} | _dynamic_offset_target_buffers(first, position, a)
+                    bound_b = {bid for _s, bid, _o, _acc in b.accesses()} | _dynamic_offset_target_buffers(second, position, b)
+                    free_a = _bound_free_strides(first, bound_a)
+                    free_b = _bound_free_strides(second, bound_b)
                 else:
                     free_a = _bound_free_strides(first, {bid for _s, bid, _o, _acc in a.accesses()})
                     free_b = _bound_free_strides(second, {bid for _s, bid, _o, _acc in b.accesses()})

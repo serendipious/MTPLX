@@ -9,20 +9,28 @@ namespace mtplx_engine::batch_mtp {
 
 struct PromptIndex {
   static constexpr int span = 10;
+  static constexpr int span_short = 6;
   static constexpr uint64_t base = 1000003;
   static constexpr int chunk = 2048;
   struct Chain { int first = -1, last = -1; };
   nb::tuple prompt;
   std::vector<Chain> chains;
   std::vector<int> next;
+  std::vector<Chain> chains_short;
+  std::vector<int> next_short;
   std::array<uint64_t, span> ring{};
   uint64_t hash = 0, power = 1;
+  uint64_t hash_short = 0, power_short = 1;
   int run = 0, indexed_limit = 0;
 
   explicit PromptIndex(nb::tuple ids)
-      : prompt(std::move(ids)), chains(std::min<size_t>(std::bit_ceil(prompt.size()), 65536)) {
+      : prompt(std::move(ids)),
+        chains(std::min<size_t>(std::bit_ceil(std::max<size_t>(prompt.size(), 1)), 65536)),
+        chains_short(std::min<size_t>(std::bit_ceil(std::max<size_t>(prompt.size(), 1)), 65536)) {
     next.reserve(prompt.size());
+    next_short.reserve(prompt.size());
     for (int j = 0; j < span; ++j) power *= base;
+    for (int j = 0; j < span_short; ++j) power_short *= base;
   }
 
   // Start with the latest tool output. Bound both construction and collision
@@ -31,23 +39,36 @@ struct PromptIndex {
   int extend(int limit) {
     if (indexed_limit && limit > indexed_limit) {
       std::fill(chains.begin(), chains.end(), Chain{});
+      std::fill(chains_short.begin(), chains_short.end(), Chain{});
       next.clear();
+      next_short.clear();
       run = 0;
       hash = 0;
+      hash_short = 0;
     }
     indexed_limit = std::max(indexed_limit, limit);
     int n = int(prompt.size()), before = int(next.size());
     for (int j = before; j < std::min(n, before + chunk); ++j) {
       next.push_back(-1);
+      next_short.push_back(-1);
       auto t = nb::cast<int64_t>(prompt[n - 1 - j]);
       if (t < 0 || t >= indexed_limit) {
         run = 0;
         hash = 0;
+        hash_short = 0;
         continue;
       }
       hash = hash * base + t;
       if (run >= span) hash -= ring[run % span] * power;
+      hash_short = hash_short * base + t;
+      if (run >= span_short) hash_short -= ring[(run - span_short) % span] * power_short;
       ring[run++ % span] = t;
+      if (run >= span_short) {
+        auto& sch = chains_short[bucket(hash_short)];
+        if (sch.first < 0) sch.first = j;
+        else next_short[sch.last] = j;
+        sch.last = j;
+      }
       if (run < span) continue;
       auto& chain = chains[bucket(hash)];
       if (chain.first < 0) chain.first = j;
@@ -61,24 +82,26 @@ struct PromptIndex {
     return (hash ^ (hash >> 32)) & (chains.size() - 1);
   }
 
-  bool find(nb::list history, int pending, int depth, int limit, int32_t* row,
-            int trailing = 0) const {
-    std::array<int, span> suffix;
-    uint64_t hash = 0;
-    for (int j = span - 1; j >= 0; --j) {
-      int t = j + 1 == span ? pending :
-          nb::cast<int>(history[history.size() - trailing - (span - 1) + j]);
+  bool find_with_span(nb::list history, int pending, int depth, int limit, int32_t* row,
+                      int match_span, const std::vector<Chain>& ch,
+                      const std::vector<int>& nxt, int trailing = 0) const {
+    if (int(history.size()) - trailing < match_span - 1) return false;
+    std::array<int, span> suffix{};
+    uint64_t h = 0;
+    for (int j = match_span - 1; j >= 0; --j) {
+      int t = j + 1 == match_span ? pending :
+          nb::cast<int>(history[history.size() - trailing - (match_span - 1) + j]);
       if (t < 0 || t >= limit) return false;
       suffix[j] = t;
-      hash = hash * base + t;
+      h = h * base + t;
     }
     int remaining = 32;
-    for (int node = chains[bucket(hash)].first; node >= 0 && remaining--; node = next[node]) {
-      int i = int(prompt.size()) - 1 - node + span - 1;
+    for (int node = ch[bucket(h)].first; node >= 0 && remaining--; node = nxt[node]) {
+      int i = int(prompt.size()) - 1 - node + match_span - 1;
       if (i + depth >= int(prompt.size())) continue;
       int j = 0;
-      for (; j < span && nb::cast<int64_t>(prompt[i - span + 1 + j]) == suffix[j]; ++j) {}
-      if (j != span) continue;
+      for (; j < match_span && nb::cast<int64_t>(prompt[i - match_span + 1 + j]) == suffix[j]; ++j) {}
+      if (j != match_span) continue;
       row[0] = pending;
       for (j = 1; j <= depth; ++j) {
         auto t = nb::cast<int64_t>(prompt[i + j]);
@@ -90,22 +113,38 @@ struct PromptIndex {
     return false;
   }
 
+  bool find(nb::list history, int pending, int depth, int limit, int32_t* row,
+            int trailing = 0, bool allow_short = false) const {
+    if (find_with_span(history, pending, depth, limit, row, span, chains, next, trailing)) {
+      return true;
+    }
+    if (allow_short) {
+      return find_with_span(history, pending, depth, limit, row, span_short, chains_short, next_short, trailing);
+    }
+    return false;
+  }
+
   // Solo DFlash2 keeps the anchor in tokens. Preserve the neural support's
   // width and layout so a hit can reuse the very same sealed verifier.
+  // Supports widths {4, 6, 8, 12, 16} with 10-token exact match + 6-token
+  // fast re-lock fallback on narrow widths after single-token edits.
   nb::object block(nb::list tokens, int width, int limit, int support) {
-    if ((width != 4 && width != 8) || support < 0 || support > 64 || limit < support)
+    if ((width != 4 && width != 6 && width != 8 && width != 12 && width != 16) ||
+        support < 0 || support > 64 || limit < support)
       throw nb::value_error("Invalid block copy shape");
-    if (tokens.size() < span) return nb::none();
+    if (int(tokens.size()) < span_short) return nb::none();
     extend(limit);
-    int32_t ids[8];
+    int32_t ids[16];
     int depth = width - 1, anchor = nb::cast<int>(tokens[tokens.size() - 1]);
-    if (!find(tokens, anchor, depth, limit, ids, 1)) return nb::none();
+    // Allow 6-token fast re-lock on width <= 8; require full 10-token match for wide 12/16 bursts.
+    const bool allow_short = (width <= 8);
+    if (!find(tokens, anchor, depth, limit, ids, 1, allow_short)) return nb::none();
     nb::list drafts;
     for (int i = 1; i <= depth; ++i) drafts.append(ids[i]);
     mx::array input(ids, {1, width}, mx::int32);
     if (!support) return nb::make_tuple(drafts, input, nb::none(), nb::none());
-    int32_t cand[7 * 64];
-    float mass[7 * 64] = {};
+    int32_t cand[15 * 64];
+    float mass[15 * 64] = {};
     for (int i = 0; i < depth; ++i) {
       mass[i * support] = 1;
       for (int j = 0; j < support; ++j)

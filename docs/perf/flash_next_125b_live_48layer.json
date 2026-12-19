@@ -1,0 +1,73 @@
+{
+  "load_s": 6.02,
+  "mtp_enabled": true,
+  "active_ram_after_load_gib": 11.31,
+  "peak_ram_after_load_gib": 12.3,
+  "max_rss_after_load_gib": 12.06,
+  "boot_dt_stats": {
+    "layers_bound": 48,
+    "calls": 0,
+    "hits": 0,
+    "misses_fetched": 0,
+    "misses_shadowed": 0,
+    "hit_rate_pct": 0.0,
+    "shadow_absorbed_pct": 0.0,
+    "io_mib": 0.0,
+    "io_ms": 0.0,
+    "hot_slab_gib": 6.303,
+    "shadow_ram_gib": 24.258
+  },
+  "modes": {
+    "shadow_only_ram": {
+      "tokens": 48,
+      "wall_s": 14.06,
+      "prompt_eval_s": 0.0,
+      "decode_tps": 3.41,
+      "accepted": null,
+      "drafted": null,
+      "active_ram_gib": 35.92,
+      "peak_ram_gib": 36.39,
+      "max_rss_gib": 18.41,
+      "delta_io_mib": 0.0,
+      "delta_io_ms": 0.0,
+      "delta_hits": 0,
+      "delta_fetched": 0,
+      "delta_shadowed": 101760,
+      "preview": "The user wants me to explain how Mixture-of-Experts (MoE) reduces inference compute compared to a dense transformer, in exactly 3 concise bullet points. I need to think carefully about the key mechanisms that make MoE cheaper at"
+    },
+    "mode_a_hobbit_w009": {
+      "tokens": 48,
+      "wall_s": 6.42,
+      "prompt_eval_s": 0.0,
+      "decode_tps": 7.48,
+      "accepted": null,
+      "drafted": null,
+      "active_ram_gib": 35.92,
+      "peak_ram_gib": 36.4,
+      "max_rss_gib": 22.67,
+      "delta_io_mib": 12619.34,
+      "delta_io_ms": 2347.26,
+      "delta_hits": 12128,
+      "delta_fetched": 4786,
+      "delta_shadowed": 45546,
+      "preview": "We need answer user's request: \"Explain in 3 concise bullet points how Mixture-of-Experts reduces inference compute compared to a dense transformer.\" Need produce final with 3 concise bullet points. Need ensure accurate. MoE:"
+    },
+    "mode_b_exact_4bit": {
+      "tokens": 48,
+      "wall_s": 10.42,
+      "prompt_eval_s": 0.0,
+      "decode_tps": 4.6,
+      "accepted": null,
+      "drafted": null,
+      "active_ram_gib": 35.92,
+      "peak_ram_gib": 36.4,
+      "max_rss_gib": 22.76,
+      "delta_io_mib": 28081.05,
+      "delta_io_ms": 4943.44,
+      "delta_hits": 40809,
+      "delta_fetched": 10650,
+      "delta_shadowed": 19384,
+      "preview": "We need to answer user: \"Explain in 3 concise bullet points how Mixture-of-Experts reduces inference compute compared to a dense transformer.\" Need final 3 concise bullet points. Need likely mention sparse activation: only subset experts per"
+    }
+  }
+}

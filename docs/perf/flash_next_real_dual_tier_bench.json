@@ -1,0 +1,50 @@
+{
+  "pack_dir": "/tmp/mtplx_flash_next_2layer_real",
+  "layers_forged": 2,
+  "experts_forged": 1024,
+  "blob_gib": 2.641,
+  "shadow_gib_2layers": 1.245,
+  "mode_b_exact_cold_vs_hot_max_abs_err": 0.0,
+  "mode_b_cold_ms_per_layer_m4": 121.19,
+  "mode_b_hot_ms_per_layer_m4": 9.34,
+  "mode_a_hobbit_ms_per_layer_m4": 58.6,
+  "mode_a_hobbit_cosine_vs_exact_4bit": 0.99851,
+  "shadow_only_ms_per_layer_m4": 8.26,
+  "shadow_only_cosine_vs_exact_4bit": 1.0,
+  "stats": {
+    "layers_bound": 2,
+    "calls": 5,
+    "hits": 124,
+    "misses_fetched": 68,
+    "misses_shadowed": 2,
+    "hit_rate_pct": 63.92,
+    "shadow_absorbed_pct": 2.86,
+    "io_mib": 179.3,
+    "io_ms": 29.85,
+    "hot_slab_gib": 0.397,
+    "shadow_ram_gib": 1.245
+  },
+  "stats_after_hobbit": {
+    "layers_bound": 2,
+    "calls": 3,
+    "hits": 49,
+    "misses_fetched": 66,
+    "misses_shadowed": 2,
+    "hit_rate_pct": 41.88,
+    "shadow_absorbed_pct": 2.94,
+    "io_mib": 174.02,
+    "io_ms": 28.71,
+    "hot_slab_gib": 0.397,
+    "shadow_ram_gib": 1.245
+  },
+  "projected_48layer_budget_gib": {
+    "hot_slots_per_layer": 77.0,
+    "shadow_bpp": 1.725,
+    "fixed_gib": 9.22,
+    "hot_4bit_slab_gib": 9.52,
+    "cold_ternary_shadow_gib": 20.61,
+    "full_ternary_shadow_gib": 24.26,
+    "total_cold_shadow_gib": 39.35,
+    "total_full_shadow_gib": 42.99
+  }
+}

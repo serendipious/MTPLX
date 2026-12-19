@@ -16135,7 +16135,23 @@ def _maybe_generate_block_draft(
         capture_final_state and session_bank is not None and bank_key_ids is not None
     )
     _bd_boundary_kwargs: dict[str, Any] = {}
-    if (_bd_boundary_edges or _bd_image_spans) and _accepts_keyword(generate_block_draft, "gdn_boundary_sink"):
+    _want_decode_gdn_sink = bool(
+        want_final_state
+        and _gdn_boundary_capture_enabled()
+        and (vision_splice is None or _bd_image_spans)
+    )
+    if _want_decode_gdn_sink and not isinstance(prompt_gdn_boundaries, CheckpointSink):
+        prompt_gdn_boundaries = _checkpoint_sink(
+            list(prompt_gdn_boundaries or ()),
+            session_bank=session_bank,
+            prompt_len=len(prompt_ids),
+            restore_point=restored_length if restored_length > 0 else None,
+            system_end=_bd_system_end,
+            turn_start=_user_turn_start(rt, prompt_ids) if vision_splice is None else None,
+            image_spans=_bd_image_spans,
+            cuts_forwards=False,
+        )
+    if (_bd_boundary_edges or _bd_image_spans or _want_decode_gdn_sink) and _accepts_keyword(generate_block_draft, "gdn_boundary_sink"):
         _bd_boundary_kwargs["gdn_boundary_sink"] = prompt_gdn_boundaries
         _bd_boundary_kwargs["gdn_boundary_edges"] = _bd_boundary_edges
     if _thinking_guard_enabled and _accepts_keyword(generate_block_draft, "thinking_guard"):
@@ -17508,9 +17524,10 @@ def generate_mtp1(
     started_all = time.perf_counter()
     cache, logits, hidden, target_time = _prefill(rt, prompt_ids, return_hidden=True)
     prompt_eval_time = target_time
+    has_dual_tier = getattr(rt.model, "_dual_tier_runtime", None) is not None
     graphbank = (
         SpecDecodeGraphBank(rt, capture_backend=verify_core_backend)
-        if verify_strategy in {"graphbank", "graphbank_capture_commit"}
+        if (verify_strategy in {"graphbank", "graphbank_capture_commit"} and not has_dual_tier)
         else None
     )
     tokens: list[int] = []
@@ -19112,6 +19129,7 @@ def generate_mtpk(
         if verify_strategy in {"graphbank", "graphbank_capture_commit"}
         and _dense_admitted
         and not _context_roped_request
+        and getattr(rt.model, "_dual_tier_runtime", None) is None
         else None
     )
     generic_compiled_target_prefix = (
@@ -19209,6 +19227,9 @@ def generate_mtpk(
         )
         else None
     )
+    _dt_rt_pre = getattr(rt.model, "_dual_tier_runtime", None)
+    if _dt_rt_pre is not None and hasattr(_dt_rt_pre, "prepare_round"):
+        _dt_rt_pre.prepare_round()
     if (
         token_callback is not None
         and compiled_verify_bank is not None
@@ -26021,6 +26042,9 @@ def generate_mtpk(
         verify_time += elapsed_verify
         target_time += elapsed_verify
         verify_calls += 1
+        _dt_rt = getattr(rt.model, "_dual_tier_runtime", None)
+        if _dt_rt is not None and hasattr(_dt_rt, "post_round_promote"):
+            _dt_rt.post_round_promote()
         _mtp_verify_route = str(event.get("verify_route", "eager_plain"))
         _mtp_used_bank = (
             compiled_verify_bank is not None
